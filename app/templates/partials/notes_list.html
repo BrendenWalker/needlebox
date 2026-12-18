@@ -1,0 +1,12 @@
+<div id="notes-list">
+  {% if notes %}
+    {% for note in notes %}
+      <div class="note-item">
+        <div>{{ note.body }}</div>
+        <div class="muted">{{ note.created_at_utc | local_dt }}</div>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="muted">No notes yet.</p>
+  {% endif %}
+</div>

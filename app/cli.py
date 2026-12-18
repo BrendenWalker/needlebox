@@ -1,0 +1,167 @@
+"""CLI helpers for testing/analysis against a live inbox, fixture export, and offline reprocessing."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.config import load_settings
+from app.db import create_db_engine, create_session_factory
+from app.models import Base, EmailMessage, EmailProcessingState
+from app.services.ingest import poll_mailbox, reprocess_email
+
+_EMAIL_ADDR_RE = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def _redact_email_bytes(raw: bytes) -> bytes:
+    """Replace non-Craigslist email addresses in exported fixtures to minimize PII exposure."""
+
+    def _replace(match: re.Match[bytes]) -> bytes:
+        addr = match.group(0)
+        if addr.lower().endswith(b"craigslist.org"):
+            return addr
+        return b"redacted@example.com"
+
+    return _EMAIL_ADDR_RE.sub(_replace, raw)
+
+
+def _cmd_poll_once(env_file: str | None) -> int:
+    settings = load_settings(env_file)
+    if not settings.is_imap_configured():
+        print(
+            "ERROR: IMAP is not configured. Set IMAP_HOST, IMAP_USERNAME, and "
+            "IMAP_PASSWORD in .env.",
+            file=sys.stderr,
+        )
+        return 1
+
+    mode_label = (
+        "PRODUCTION (delete-after-persist ENABLED)"
+        if settings.email.retention.delete_source_messages
+        else "TESTING/ANALYSIS (read-only; leaving all messages on server)"
+    )
+    print(f"Polling {settings.email.imap_host}:{settings.email.imap_port} [{settings.email.mailbox}]")
+    print(f"Retention mode: {mode_label}")
+
+    engine = create_db_engine(settings.database.path)
+    Base.metadata.create_all(engine)
+    session_factory = create_session_factory(engine)
+    run = poll_mailbox(session_factory, settings=settings)
+
+    print(
+        f"Poll status={run.status} fetched={run.messages_fetched} "
+        f"new_listings={run.listings_discovered} duplicates={run.duplicates_observed} "
+        f"non_search={run.non_search_received}"
+    )
+    if run.error_message:
+        print(f"Error: {run.error_message}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_dump_fixtures(config_path: str | None, out_dir: str, limit: int, redact: bool) -> int:
+    settings = load_settings(config_path)
+    engine = create_db_engine(settings.database.path)
+    session_factory = create_session_factory(engine)
+
+    target = Path(out_dir)
+    target.mkdir(parents=True, exist_ok=True)
+
+    written = 0
+    with session_factory() as session:
+        rows = (
+            session.execute(
+                select(EmailMessage)
+                .where(EmailMessage.raw_rfc822.is_not(None))
+                .order_by(EmailMessage.received_at_utc.desc())
+                .limit(limit)
+            )
+            .scalars()
+            .all()
+        )
+        for row in rows:
+            assert row.raw_rfc822 is not None
+            payload = _redact_email_bytes(row.raw_rfc822) if redact else row.raw_rfc822
+            out_file = target / f"email_{row.id:04d}_{row.classification}.eml"
+            out_file.write_bytes(payload)
+            written += 1
+
+    print(f"Exported {written} email fixture(s) to {target} (redacted={redact})")
+    return 0
+
+
+def _cmd_reprocess(config_path: str | None, email_id: int | None, failed_only: bool) -> int:
+    settings = load_settings(config_path)
+    engine = create_db_engine(settings.database.path)
+    session_factory = create_session_factory(engine)
+
+    with session_factory() as session:
+        if email_id is not None:
+            ids = [email_id]
+        else:
+            stmt = select(EmailMessage.id).order_by(EmailMessage.id.asc())
+            if failed_only:
+                stmt = stmt.where(
+                    EmailMessage.processing_state.in_(
+                        [
+                            EmailProcessingState.PARSE_FAILED.value,
+                            EmailProcessingState.REQUIRES_REVIEW.value,
+                        ]
+                    )
+                )
+            ids = list(session.execute(stmt).scalars().all())
+
+        total_new = 0
+        total_dup = 0
+        for eid in ids:
+            stats = reprocess_email(session, email_id=eid, settings=settings)
+            total_new += stats.listings_discovered
+            total_dup += stats.duplicates_observed
+
+    print(f"Reprocessed {len(ids)} email(s): new_listings={total_new} duplicates={total_dup}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m app.cli", description="Needlebox CLI")
+    parser.add_argument("--env-file", default=None, help="Path to .env file (defaults to .env)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("poll-once", help="Poll the configured IMAP mailbox once and exit")
+
+    dump = sub.add_parser(
+        "dump-fixtures",
+        help="Export stored emails as .eml fixtures for parser inspection/testing",
+    )
+    dump.add_argument("--out", default="tests/fixtures/captured", help="Output directory")
+    dump.add_argument("--limit", type=int, default=25, help="Maximum emails to export")
+    dump.add_argument(
+        "--no-redact",
+        action="store_true",
+        help="Disable email address redaction (keep output out of git!)",
+    )
+
+    reproc = sub.add_parser("reprocess", help="Reprocess stored raw emails offline")
+    reproc.add_argument("--email-id", type=int, default=None, help="Single EmailMessage ID")
+    reproc.add_argument(
+        "--failed-only",
+        action="store_true",
+        help="Only reprocess parse_failed / requires_review emails",
+    )
+
+    args = parser.parse_args(argv)
+    if args.command == "poll-once":
+        return _cmd_poll_once(args.env_file)
+    if args.command == "dump-fixtures":
+        return _cmd_dump_fixtures(args.env_file, args.out, args.limit, redact=not args.no_redact)
+    if args.command == "reprocess":
+        return _cmd_reprocess(args.env_file, args.email_id, args.failed_only)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

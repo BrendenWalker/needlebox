@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Inbox - Needlebox{% endblock %}
+{% block content %}
+<h1>Email Inbox &amp; Review Queue</h1>
+<p class="muted">Non-search correspondence, Craigslist administrative notices, and malformed notifications requiring inspection.</p>
+
+<div class="tabs">
+  {% for key, label in [('active', 'Active Inbox'), ('failed', 'Failed / Review'), ('archived', 'Archived'), ('all', 'All Emails')] %}
+  <a class="tab {% if active_view == key %}active{% endif %}" href="/inbox?view={{ key }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  {% if messages %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Received</th>
+          <th>From</th>
+          <th>Subject</th>
+          <th>Classification</th>
+          <th>State</th>
+          <th>Attachments</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for msg in messages %}
+        <tr class="{% if not msg.is_read %}unread-row{% endif %}">
+          <td>{{ msg.received_at_utc | local_dt }}</td>
+          <td>{{ msg.from_address or "(unknown)" }}</td>
+          <td><a href="/inbox/{{ msg.id }}">{{ msg.subject or "(no subject)" }}</a></td>
+          <td><span class="badge">{{ msg.classification }}</span></td>
+          <td>
+            <span class="badge {% if msg.processing_state in ['forward_failed', 'parse_failed'] %}badge-danger{% elif msg.processing_state == 'forwarded' %}badge-ok{% endif %}">
+              {{ msg.processing_state }}
+            </span>
+          </td>
+          <td>{{ attachments_by_id.get(msg.id, []) | length }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="empty-state">No emails in this view.</div>
+  {% endif %}
+</div>
+{% endblock %}

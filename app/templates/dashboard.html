@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Dashboard - Needlebox{% endblock %}
+{% block content %}
+<h1>Listings</h1>
+
+<div class="tabs">
+  {% for key, label in [('new', 'New'), ('flagged', 'Saved'), ('rejected', 'Rejected'), ('archived', 'Archived'), ('all', 'All')] %}
+  <a class="tab {% if active_tab == key %}active{% endif %}" href="/?tab={{ key }}&sort={{ sort }}&q={{ q|urlencode }}">
+    {{ label }} <span class="badge">{{ counts.get(key, 0) }}</span>
+  </a>
+  {% endfor %}
+</div>
+
+<form class="toolbar" method="get" action="/">
+  <input type="hidden" name="tab" value="{{ active_tab }}">
+  <input type="search" name="q" value="{{ q }}" placeholder="Filter title, location, region...">
+  <select name="sort" aria-label="Sort listings">
+    <option value="recent" {% if sort == 'recent' %}selected{% endif %}>Most recent</option>
+    <option value="price_asc" {% if sort == 'price_asc' %}selected{% endif %}>Price: low to high</option>
+    <option value="price_desc" {% if sort == 'price_desc' %}selected{% endif %}>Price: high to low</option>
+    <option value="title" {% if sort == 'title' %}selected{% endif %}>Title A-Z</option>
+  </select>
+  <button class="btn btn-primary" type="submit">Apply</button>
+  {% if q %}
+  <a class="btn" href="/?tab={{ active_tab }}&sort={{ sort }}">Clear</a>
+  {% endif %}
+</form>
+
+<div class="listing-list">
+  {% if listings %}
+    {% for listing in listings %}
+      {% include "partials/listing_row.html" %}
+    {% endfor %}
+  {% else %}
+    <div class="card empty-state">
+      No listings in <strong>{{ active_tab | status_label }}</strong>{% if q %} matching "{{ q }}"{% endif %}.
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

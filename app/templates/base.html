@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false}'>
+  <title>{% block title %}Needlebox{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+  <header class="topbar">
+    <a class="topbar-brand" href="/">Needlebox</a>
+    <nav class="topbar-nav">
+      <a href="/?tab=new">Dashboard</a>
+      <a href="/?tab=flagged">Saved</a>
+      <a href="/?tab=rejected">Rejected</a>
+      <a href="/inbox">Inbox{% if unread_inbox_count > 0 %} <span class="badge badge-warn">{{ unread_inbox_count }}</span>{% endif %}</a>
+      <a href="/health">Health</a>
+    </nav>
+  </header>
+
+  {% if delete_source_messages %}
+  <div class="mode-banner mode-production">
+    Production Mode: emails are durably committed to SQLite before being deleted from the IMAP server.
+  </div>
+  {% else %}
+  <div class="mode-banner mode-testing">
+    Testing / Analysis Mode: IMAP mailbox is read-only; all messages are left untouched on the server.
+  </div>
+  {% endif %}
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    Needlebox {{ app_version }} &middot; Self-hosted classifieds monitor (no automated scraping)
+  </footer>
+</body>
+</html>

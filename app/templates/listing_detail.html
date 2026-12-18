@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ listing.title }} - Needlebox{% endblock %}
+{% block content %}
+<p><a href="/?tab={{ listing.review_status }}">&larr; Back to {{ listing.review_status | status_label }} listings</a></p>
+
+<div class="card">
+  <h1>{{ listing.title }}</h1>
+  <div class="listing-meta">
+    <span>Status: <strong>{{ listing.review_status | status_label }}</strong></span>
+    <span>Availability: <span class="badge badge-unknown">{{ listing.availability_status }}</span></span>
+    {% if listing.asking_price is not none %}
+      <span>Asking price: <strong>{{ listing.asking_price | format_price }}</strong></span>
+    {% else %}
+      <span>Asking price: <span class="badge badge-unknown">Unknown</span></span>
+    {% endif %}
+    {% if listing.original_asking_price is not none and listing.original_asking_price != listing.asking_price %}
+      <span>Original price: {{ listing.original_asking_price | format_price }}</span>
+    {% endif %}
+    <span>Location: {% if listing.location %}{{ listing.location }}{% else %}<span class="badge badge-unknown">Unknown</span>{% endif %}</span>
+    <span>Region: {% if listing.region %}{{ listing.region }}{% else %}<span class="badge badge-unknown">Unknown</span>{% endif %}</span>
+    <span>Posting ID: {% if listing.external_id %}{{ listing.external_id }}{% else %}<span class="badge badge-unknown">Unknown</span>{% endif %}</span>
+  </div>
+
+  <p class="muted">
+    First seen: {{ listing.first_seen_at_utc | local_dt }} &middot;
+    Last seen: {{ listing.last_seen_at_utc | local_dt }}
+  </p>
+
+  {% if listing.excerpt %}
+  <p>{{ listing.excerpt }}</p>
+  {% endif %}
+
+  <div class="toolbar">
+    {% if is_safe_external_url(listing.canonical_url) %}
+      <a class="btn btn-primary" href="{{ listing.canonical_url }}" target="_blank" rel="noopener noreferrer">Open on Craigslist</a>
+    {% endif %}
+
+    {% for target_status, label, cls in [
+      ('flagged', 'Save', 'btn-flag'),
+      ('rejected', 'Reject', 'btn-danger'),
+      ('contacted', 'Contacted', ''),
+      ('needs_info', 'Needs Info', ''),
+      ('archived', 'Archive', ''),
+      ('sold', 'Mark Sold', ''),
+      ('purchased', 'Mark Purchased', ''),
+      ('new', 'Restore to New', '')
+    ] %}
+      {% if listing.review_status != target_status %}
+      <form class="inline-form" method="post" action="/listings/{{ listing.id }}/status">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="new_status" value="{{ target_status }}">
+        <input type="hidden" name="source" value="detail">
+        <button class="btn {{ cls }}" type="submit">{{ label }}</button>
+      </form>
+      {% endif %}
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Notes</h2>
+  {% set notes = listing.notes %}
+  {% include "partials/notes_list.html" %}
+  <form method="post" action="/listings/{{ listing.id }}/notes"
+        hx-post="/listings/{{ listing.id }}/notes"
+        hx-target="#notes-list"
+        hx-swap="outerHTML">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <p>
+      <label for="note-body">Add note</label>
+      <textarea id="note-body" name="body" required placeholder="Measurements, seller questions, brake flange notes..."></textarea>
+    </p>
+    <button class="btn btn-primary" type="submit">Save Note</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Observations ({{ listing.observations | length }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Observed</th>
+          <th>Search Source</th>
+          <th>Observed Title</th>
+          <th>Observed Price</th>
+          <th>Source Email</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for obs in listing.observations %}
+        <tr>
+          <td>{{ obs.observed_at_utc | local_dt }}</td>
+          <td>{% if obs.search_source %}{{ obs.search_source.name }} ({{ obs.search_source.region }}){% else %}<span class="badge badge-unknown">Unknown</span>{% endif %}</td>
+          <td>{{ obs.observed_title }}</td>
+          <td>{{ obs.observed_price | format_price }}</td>
+          <td><a href="/inbox/{{ obs.email_message_id }}">Email #{{ obs.email_message_id }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Review History</h2>
+  {% if listing.review_events %}
+    <ul>
+      {% for ev in listing.review_events %}
+        <li>{{ ev.created_at_utc | local_dt }}: <code>{{ ev.from_status | status_label }}</code> &rarr; <code>{{ ev.to_status | status_label }}</code></li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No status changes recorded yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

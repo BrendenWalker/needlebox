@@ -1,0 +1,86 @@
+<article class="listing-row" id="listing-row-{{ listing.id }}">
+  <div class="listing-main">
+    <div class="listing-title">
+      <a href="/listings/{{ listing.id }}">{{ listing.title }}</a>
+    </div>
+    <div class="listing-meta">
+      {% if listing.asking_price is not none %}
+        <strong>{{ listing.asking_price | format_price }}</strong>
+      {% else %}
+        <span class="badge badge-unknown">Price unknown</span>
+      {% endif %}
+
+      {% if listing.location %}
+        <span>{{ listing.location }}</span>
+      {% else %}
+        <span class="badge badge-unknown">Location unknown</span>
+      {% endif %}
+
+      {% if listing.region %}
+        <span class="badge">{{ listing.region }}</span>
+      {% endif %}
+
+      <span>First seen: {{ listing.first_seen_at_utc | local_dt }}</span>
+      <span>Seen {{ listing.observations | length }}x</span>
+      <span class="badge">{{ listing.review_status | status_label }}</span>
+    </div>
+  </div>
+
+  <div class="listing-actions">
+    {% if is_safe_external_url(listing.canonical_url) %}
+      <a class="btn" href="{{ listing.canonical_url }}" target="_blank" rel="noopener noreferrer">Craigslist</a>
+    {% endif %}
+
+    {% if listing.review_status != 'flagged' %}
+    <form class="inline-form" method="post" action="/listings/{{ listing.id }}/status"
+          hx-post="/listings/{{ listing.id }}/status"
+          hx-target="#listing-row-{{ listing.id }}"
+          hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="new_status" value="flagged">
+      <input type="hidden" name="current_tab" value="{{ active_tab }}">
+      <input type="hidden" name="source" value="dashboard">
+      <button class="btn btn-flag" type="submit">Save</button>
+    </form>
+    {% endif %}
+
+    {% if listing.review_status != 'rejected' %}
+    <form class="inline-form" method="post" action="/listings/{{ listing.id }}/status"
+          hx-post="/listings/{{ listing.id }}/status"
+          hx-target="#listing-row-{{ listing.id }}"
+          hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="new_status" value="rejected">
+      <input type="hidden" name="current_tab" value="{{ active_tab }}">
+      <input type="hidden" name="source" value="dashboard">
+      <button class="btn btn-danger" type="submit">Reject</button>
+    </form>
+    {% endif %}
+
+    {% if listing.review_status != 'archived' %}
+    <form class="inline-form" method="post" action="/listings/{{ listing.id }}/status"
+          hx-post="/listings/{{ listing.id }}/status"
+          hx-target="#listing-row-{{ listing.id }}"
+          hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="new_status" value="archived">
+      <input type="hidden" name="current_tab" value="{{ active_tab }}">
+      <input type="hidden" name="source" value="dashboard">
+      <button class="btn" type="submit">Archive</button>
+    </form>
+    {% endif %}
+
+    {% if listing.review_status != 'new' %}
+    <form class="inline-form" method="post" action="/listings/{{ listing.id }}/status"
+          hx-post="/listings/{{ listing.id }}/status"
+          hx-target="#listing-row-{{ listing.id }}"
+          hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="new_status" value="new">
+      <input type="hidden" name="current_tab" value="{{ active_tab }}">
+      <input type="hidden" name="source" value="dashboard">
+      <button class="btn" type="submit">Restore</button>
+    </form>
+    {% endif %}
+  </div>
+</article>

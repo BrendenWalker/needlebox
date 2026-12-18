@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets and local runtime data
+.env
+.env.local
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Captured raw emails (may contain PII before redaction)
+tests/fixtures/captured/
+*.eml.raw
+
+# Editor / OS
+.DS_Store
+*.swp
+*.swo

@@ -1,0 +1,26 @@
+services:
+  needlebox:
+    # For local builds during development:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-0.1.0-dev}
+    # Or switch to a published GHCR release image:
+    # image: ghcr.io/brendenwalker/needlebox:latest
+    container_name: needlebox
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      # Localhost-only by default. If exposing on LAN, enable web.require_auth and put behind TLS.
+      - "127.0.0.1:${NEEDLEBOX_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Keep container SQLite database inside the persistent /data volume even if .env uses ./data/...
+      DATABASE_PATH: /data/classifieds.db
+    volumes:
+      - needlebox_data:/data
+
+volumes:
+  needlebox_data:

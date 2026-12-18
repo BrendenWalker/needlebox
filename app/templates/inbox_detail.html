@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}{{ email.subject or 'Email' }} - Needlebox{% endblock %}
+{% block content %}
+<p><a href="/inbox">&larr; Back to Inbox</a></p>
+
+<div class="card">
+  <h1>{{ email.subject or "(no subject)" }}</h1>
+  <p class="muted">
+    <strong>From:</strong> {{ email.from_address or "(unknown)" }}<br>
+    <strong>To:</strong> {{ email.to_address or "(unknown)" }}<br>
+    <strong>Received:</strong> {{ email.received_at_utc | local_dt }}<br>
+    <strong>Classification:</strong> <span class="badge">{{ email.classification }}</span> &middot;
+    <strong>State:</strong> <span class="badge">{{ email.processing_state }}</span>
+    {% if email.deleted_from_server_at_utc %}
+      &middot; <strong>Deleted from IMAP:</strong> {{ email.deleted_from_server_at_utc | local_dt }}
+    {% else %}
+      &middot; <strong>IMAP copy:</strong> Retained on server
+    {% endif %}
+  </p>
+
+  <div class="toolbar">
+    <form class="inline-form" method="post" action="/inbox/{{ email.id }}/retry-forward">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn btn-primary" type="submit">Retry Forward</button>
+    </form>
+    <form class="inline-form" method="post" action="/inbox/{{ email.id }}/reprocess">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit">Reprocess</button>
+    </form>
+    <form class="inline-form" method="post" action="/inbox/{{ email.id }}/unread">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit">Mark Unread</button>
+    </form>
+    {% if email.processing_state != 'archived' %}
+    <form class="inline-form" method="post" action="/inbox/{{ email.id }}/archive">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit">Archive</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if attachments %}
+<div class="card">
+  <h2>Attachments (Metadata Only)</h2>
+  <ul>
+    {% for att in attachments %}
+      <li>{{ att.filename }} (<code>{{ att.content_type }}</code>, {{ att.size_bytes }} bytes)</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Sanitized Message Content</h2>
+  <p class="muted">Active scripts and remote images are stripped by default.</p>
+  <div class="email-body">
+    {% if email.sanitized_html %}
+      {{ email.sanitized_html | safe }}
+    {% elif email.plain_text %}
+      <pre class="email-plain">{{ email.plain_text }}</pre>
+    {% else %}
+      <span class="muted">(empty body)</span>
+    {% endif %}
+  </div>
+</div>
+
+{% if email.forwarding_events %}
+<div class="card">
+  <h2>Forwarding History</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Attempt</th>
+          <th>When</th>
+          <th>Destination</th>
+          <th>Status</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in email.forwarding_events %}
+        <tr>
+          <td>#{{ ev.attempt_number }}</td>
+          <td>{{ ev.attempted_at_utc | local_dt }}</td>
+          <td>{{ ev.destination }}</td>
+          <td><span class="badge">{{ ev.status }}</span></td>
+          <td>{{ ev.error_message or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if email.processing_errors %}
+<div class="card">
+  <h2>Processing Errors</h2>
+  <ul>
+    {% for err in email.processing_errors %}
+      <li>
+        <strong>{{ err.stage }}</strong> ({{ err.error_type }}) at {{ err.created_at_utc | local_dt }}:
+        {{ err.error_message }}
+        {% if err.resolved_at_utc %}<span class="badge badge-ok">resolved</span>{% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}

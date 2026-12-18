@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Health - Needlebox{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1>Operational Health</h1>
+  <form class="inline-form" method="post" action="/health/poll-now">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn btn-primary" type="submit" {% if not imap_configured %}disabled{% endif %}>Poll Now</button>
+  </form>
+</div>
+
+<div class="grid-stats">
+  <div class="stat-box">
+    <div class="stat-label">Database</div>
+    <div class="stat-value">
+      {% if db_ok %}<span class="badge badge-ok">Healthy</span>{% else %}<span class="badge badge-danger">Error</span>{% endif %}
+    </div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">IMAP / Poller</div>
+    <div class="stat-value">
+      {% if poller_running %}<span class="badge badge-ok">Running ({{ polling_interval }}s)</span>
+      {% elif imap_configured %}<span class="badge badge-warn">Configured (idle)</span>
+      {% else %}<span class="badge">Not configured</span>{% endif %}
+    </div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Server Retention</div>
+    <div class="stat-value">
+      {% if delete_source_messages %}<span class="badge badge-ok">Delete after persist</span>
+      {% else %}<span class="badge badge-warn">Leave on server</span>{% endif %}
+    </div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Version</div>
+    <div class="stat-value">{{ app_version }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Messages Processed</div>
+    <div class="stat-value">{{ total_messages }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Unique Listings</div>
+    <div class="stat-value">{{ total_listings }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Duplicate Observations</div>
+    <div class="stat-value">{{ duplicate_observations }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Non-Search Messages</div>
+    <div class="stat-value">{{ non_search_count }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Forward Failures</div>
+    <div class="stat-value">{{ forward_failures }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Parser Failures</div>
+    <div class="stat-value">{{ parse_failures }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Key Timestamps</h2>
+  <p>
+    <strong>Last successful poll:</strong>
+    {% if last_success_poll and last_success_poll.finished_at_utc %}{{ last_success_poll.finished_at_utc | local_dt }}{% else %}Never{% endif %}<br>
+    <strong>Last search notification received:</strong>
+    {% if last_notification %}{{ last_notification.received_at_utc | local_dt }}{% else %}None yet{% endif %}<br>
+    <strong>SMTP forwarding ready:</strong>
+    {% if forwarding_ready %}Yes{% else %}No (configure smtp_host, destination, and credentials){% endif %}
+  </p>
+</div>
+
+<div class="card">
+  <h2>Recent Poll Runs</h2>
+  {% if recent_polls %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Started</th>
+          <th>Status</th>
+          <th>Fetched</th>
+          <th>New Listings</th>
+          <th>Duplicates</th>
+          <th>Non-Search</th>
+          <th>Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for run in recent_polls %}
+        <tr>
+          <td>{{ run.started_at_utc | local_dt }}</td>
+          <td><span class="badge {% if run.status == 'success' %}badge-ok{% elif run.status == 'failed' %}badge-danger{% endif %}">{{ run.status }}</span></td>
+          <td>{{ run.messages_fetched }}</td>
+          <td>{{ run.listings_discovered }}</td>
+          <td>{{ run.duplicates_observed }}</td>
+          <td>{{ run.non_search_received }}</td>
+          <td>{{ run.error_message or "" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">No poll runs recorded yet.</p>
+  {% endif %}
+</div>
+
+{% if recent_errors %}
+<div class="card">
+  <h2>Unresolved Errors</h2>
+  <ul>
+    {% for err in recent_errors %}
+      <li>
+        <strong>{{ err.stage }}</strong> ({{ err.error_type }}) at {{ err.created_at_utc | local_dt }}:
+        {{ err.error_message }}
+        {% if err.email_message_id %}(<a href="/inbox/{{ err.email_message_id }}">Email #{{ err.email_message_id }}</a>){% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}
