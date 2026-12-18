@@ -173,9 +173,131 @@ def test_extract_craigslist_page_details_detects_seller_type_from_redirect_canon
     )
     assert s4 == "owner"
 
-    # 5. No category signal -> None (never guesses from body text).
+    # 5. Parent section navigation slug: "for sale by dealer >" / "for sale by owner >"
+    _, _, _, s_section_dealer = extract_craigslist_page_details(
+        f"""<html><body>
+          <header>
+            <nav>
+              <a href="/">reno</a> &gt;
+              <a href="/search/sss?purveyor=dealer">for sale by dealer</a> &gt;
+              <a href="/search/tra">trailers</a>
+            </nav>
+          </header>
+          {base_body}
+        </body></html>""",
+    )
+    assert s_section_dealer == "dealer"
+
+    _, _, _, s_section_owner = extract_craigslist_page_details(
+        f"""<html><body>
+          <header>
+            <nav><span>reno &gt;</span><span>for sale by owner &gt;</span><span>trailers</span></nav>
+          </header>
+          {base_body}
+        </body></html>""",
+    )
+    assert s_section_owner == "owner"
+
+    # 6. <select> dropdown in breadcrumb form containing both owner & dealer options only reads selected.
+    _, _, _, s_select = extract_craigslist_page_details(
+        f"""<html><body>
+          <ul class="breadcrumbs">
+            <li class="crumb section">
+              <select name="catAbb">
+                <option value="sso">for sale by owner</option>
+                <option value="ssq" selected>for sale by dealer</option>
+              </select>
+            </li>
+          </ul>
+          {base_body}
+        </body></html>""",
+    )
+    assert s_select == "dealer"
+
+    # 7. JSON-LD BreadcrumbList (modern 2026 /view/d/ format, including @graph wrapper).
+    _, _, _, s_jsonld = extract_craigslist_page_details(
+        f"""<html><head>
+          <script type="application/ld+json">
+          {{
+            "@context": "https://schema.org",
+            "@graph": [
+              {{
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                  {{"@type": "ListItem", "position": 1, "name": "reno"}},
+                  {{"@type": "ListItem", "position": 2, "name": "for sale by dealer"}},
+                  {{"@type": "ListItem", "position": 3, "name": "trailers"}}
+                ]
+              }}
+            ]
+          }}
+          </script>
+        </head><body>{base_body}</body></html>""",
+    )
+    assert s_jsonld == "dealer"
+
+    # 8. Ad body text mentioning "for sale by dealer" must NEVER spoof seller_type.
+    spoof_body = "<section id='postingbody'>This is NOT for sale by dealer, private seller.</section>"
+    _, _, _, s_spoof = extract_craigslist_page_details(f"<html><body>{spoof_body}</body></html>")
+    assert s_spoof is None
+
+    # 9. No category signal -> None (never guesses from body text).
     _, _, _, s5 = extract_craigslist_page_details(f"<html><body>{base_body}</body></html>")
     assert s5 is None
+
+
+def test_batch_fetcher_backfills_previously_fetched_listings_missing_seller_type(
+    db_session_factory,
+) -> None:
+    with db_session_factory() as session:
+        already_fetched_unknown = Listing(
+            external_id="2001",
+            canonical_url="https://www.craigslist.org/view/d/dealer-unit/abcDEF2001",
+            title="Previously Fetched Dealer Trailer",
+            page_text="Existing body text",
+            page_fetch_status=PageFetchStatus.FETCHED.value,
+            page_fetch_attempts=1,
+            seller_type=None,
+            review_status=ListingReviewStatus.NEW.value,
+        )
+        already_fetched_known = Listing(
+            external_id="2002",
+            canonical_url="https://www.craigslist.org/view/d/owner-unit/abcDEF2002",
+            title="Already Known Owner Trailer",
+            page_text="Existing body text",
+            page_fetch_status=PageFetchStatus.FETCHED.value,
+            page_fetch_attempts=1,
+            seller_type="owner",
+            review_status=ListingReviewStatus.NEW.value,
+        )
+        session.add_all([already_fetched_unknown, already_fetched_known])
+        session.commit()
+        unknown_id = already_fetched_unknown.id
+
+    called: list[str] = []
+
+    def fake_fetcher(url: str) -> PageFetchOutcome:
+        called.append(url)
+        return PageFetchOutcome(
+            status="fetched",
+            page_text="Refreshed body text",
+            seller_type="dealer",
+            http_status=200,
+        )
+
+    stats = fetch_pending_listing_pages(
+        db_session_factory,
+        max_pages=10,
+        delay_seconds=0.0,
+        fetcher=fake_fetcher,
+    )
+    assert stats.fetched == 1
+    assert len(called) == 1 and "abcDEF2001" in called[0]
+
+    with db_session_factory() as session:
+        refreshed = session.get(Listing, unknown_id)
+        assert refreshed is not None
+        assert refreshed.seller_type == "dealer"
 
 
 def test_batch_fetcher_skips_rejected_and_manual_and_breaks_circuit_on_block(

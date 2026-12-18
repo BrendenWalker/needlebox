@@ -60,6 +60,7 @@ OWNER_CATEGORY_CODES: frozenset[str] = frozenset(
         "snw",  # atvs, utvs, snowmobiles - by owner
         "sop",  # computer parts - by owner
         "spo",  # sporting goods - by owner
+        "sso",  # for sale - by owner
         "sys",  # computers - by owner
         "tag",  # toys & games - by owner
         "tix",  # tickets - by owner
@@ -107,6 +108,7 @@ DEALER_CATEGORY_CODES: frozenset[str] = frozenset(
         "sdp",  # computer parts - by dealer
         "sgd",  # sporting goods - by dealer
         "snd",  # atvs, utvs, snowmobiles - by dealer
+        "ssq",  # for sale - by dealer
         "syd",  # computers - by dealer
         "tad",  # toys & games - by dealer
         "tid",  # tickets - by dealer
@@ -194,10 +196,15 @@ def extract_seller_type_from_url(raw_url: str | None) -> str | None:
 
     if path.lower().startswith("/search/"):
         for key, value in parse_qsl(parsed.query, keep_blank_values=False):
-            if key.lower() == "cat":
+            key_lower = key.lower()
+            if key_lower == "cat":
                 seller = classify_craigslist_category(value)
                 if seller:
                     return seller
+            elif key_lower == "purveyor":
+                purveyor = value.strip().lower()
+                if purveyor in {"owner", "dealer"}:
+                    return purveyor
         search_cat = _SEARCH_CATEGORY_RE.match(path)
         if search_cat:
             return classify_craigslist_category(search_cat.group(1))

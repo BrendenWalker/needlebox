@@ -46,6 +46,8 @@ def test_craigslist_seller_type_classification_and_url_extraction() -> None:
     assert classify_craigslist_category("rvd") == "dealer"
     assert classify_craigslist_category("snw") == "owner"
     assert classify_craigslist_category("snd") == "dealer"
+    assert classify_craigslist_category("sso") == "owner"
+    assert classify_craigslist_category("ssq") == "dealer"
 
     # Classic URLs with and without subareas.
     assert (
@@ -61,7 +63,7 @@ def test_craigslist_seller_type_classification_and_url_extraction() -> None:
         extract_seller_type_from_url("https://www.craigslist.org/view/d/reno-trailer/aliwQ8f38RGZOIpEffVizQ")
         is None
     )
-    # Saved-search footer URLs with ?cat= or /search/<code>.
+    # Saved-search footer & nav URLs with ?cat=, ?purveyor=, or /search/<code>.
     assert (
         extract_seller_type_from_url("https://www.craigslist.org/search/area/reno?cat=tro&query=enclosed")
         == "owner"
@@ -74,6 +76,16 @@ def test_craigslist_seller_type_classification_and_url_extraction() -> None:
         extract_seller_type_from_url("https://www.craigslist.org/search/area/reno?cat=tra&query=enclosed")
         is None
     )
+    assert (
+        extract_seller_type_from_url("https://reno.craigslist.org/search/sss?purveyor=dealer")
+        == "dealer"
+    )
+    assert (
+        extract_seller_type_from_url("https://reno.craigslist.org/search/tra?purveyor=owner")
+        == "owner"
+    )
+    assert extract_seller_type_from_url("https://reno.craigslist.org/search/ssq") == "dealer"
+    assert extract_seller_type_from_url("https://reno.craigslist.org/search/sso") == "owner"
     assert extract_seller_type_from_url("https://evil.example.com/tro/d/x/7812345678.html") is None
 
 

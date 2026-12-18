@@ -16,8 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from bs4 import BeautifulSoup
-from sqlalchemy import or_, select
+from bs4 import BeautifulSoup, NavigableString, Tag
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import (
@@ -174,10 +174,152 @@ class _SafeCraigslistRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, validated_next)
 
 
+def _classify_seller_text(text: str, *, strict_for_sale: bool = False) -> str | None:
+    """Detect unambiguous owner vs. dealer phrasing from Craigslist navigation/breadcrumb text."""
+    lower = " ".join(text.lower().split())
+    if not lower:
+        return None
+    has_dealer = "for sale by dealer" in lower or (not strict_for_sale and "by dealer" in lower)
+    has_owner = "for sale by owner" in lower or (not strict_for_sale and "by owner" in lower)
+    if has_dealer and not has_owner:
+        return "dealer"
+    if has_owner and not has_dealer:
+        return "owner"
+    return None
+
+
+def _visible_nav_text(node: Any) -> str:
+    """Extract visible nav text while ignoring unselected <select> options and ad body content."""
+    parts: list[str] = []
+
+    def _walk(el: Any) -> None:
+        if isinstance(el, NavigableString):
+            text = str(el).strip()
+            if text:
+                parts.append(text)
+            return
+        if not isinstance(el, Tag):
+            return
+        name = (el.name or "").lower()
+        if name in {"script", "style", "noscript"}:
+            return
+        el_id = str(el.get("id") or "").lower()
+        if el_id in {"postingbody", "titletextonly"}:
+            return
+        if name == "select":
+            for opt in el.find_all("option"):
+                if opt.has_attr("selected"):
+                    opt_text = opt.get_text(" ", strip=True)
+                    if opt_text:
+                        parts.append(opt_text)
+            return
+        for child in el.children:
+            _walk(child)
+
+    _walk(node)
+    return " ".join(" ".join(parts).split())
+
+
+def _iter_json_ld_objects(soup: BeautifulSoup) -> list[dict[str, Any]]:
+    """Parse all application/ld+json blocks once, flattening top-level lists and @graph entries."""
+    objects: list[dict[str, Any]] = []
+    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        raw_json = script.string or script.get_text() or ""
+        try:
+            data = json.loads(raw_json)
+        except (TypeError, ValueError):
+            continue
+        stack: list[Any] = data if isinstance(data, list) else [data]
+        while stack:
+            item = stack.pop(0)
+            if isinstance(item, list):
+                stack.extend(item)
+            elif isinstance(item, dict):
+                objects.append(item)
+                graph = item.get("@graph")
+                if isinstance(graph, list):
+                    stack.extend(graph)
+    return objects
+
+
+def _extract_seller_type_from_json_ld(ld_objects: list[dict[str, Any]]) -> str | None:
+    """Extract 'owner' or 'dealer' from JSON-LD BreadcrumbList items when unambiguous."""
+    found: set[str] = set()
+    for obj in ld_objects:
+        ld_type = obj.get("@type")
+        is_breadcrumb = ld_type == "BreadcrumbList" or (
+            isinstance(ld_type, list) and "BreadcrumbList" in ld_type
+        )
+        if not is_breadcrumb:
+            continue
+        elements = obj.get("itemListElement")
+        if not isinstance(elements, list):
+            continue
+        for entry in elements:
+            if not isinstance(entry, dict):
+                continue
+            item_val = entry.get("item")
+            urls: list[str] = []
+            names: list[str] = []
+            if isinstance(entry.get("name"), str):
+                names.append(entry["name"])
+            if isinstance(item_val, str):
+                urls.append(item_val)
+            elif isinstance(item_val, dict):
+                for key in ("@id", "id", "url"):
+                    if isinstance(item_val.get(key), str):
+                        urls.append(item_val[key])
+                if isinstance(item_val.get("name"), str):
+                    names.append(item_val["name"])
+
+            for url in urls:
+                abs_url = urllib.parse.urljoin("https://www.craigslist.org", url.strip())
+                seller = extract_seller_type_from_url(abs_url)
+                if seller:
+                    found.add(seller)
+            for name in names:
+                seller = _classify_seller_text(name, strict_for_sale=False)
+                if seller:
+                    found.add(seller)
+    if len(found) == 1:
+        return next(iter(found))
+    return None
+
+
+def _collect_seller_signals_from_nav(nodes: list[Tag], *, strict_for_sale: bool) -> str | None:
+    """Inspect navigation containers/links while excluding ad body content."""
+    found: set[str] = set()
+    for node in nodes:
+        if node.find_parent(id="postingbody") is not None:
+            continue
+        anchors = [node] if node.name == "a" else node.find_all("a", href=True)
+        for anchor in anchors:
+            if anchor.find_parent(id="postingbody") is not None:
+                continue
+            href = str(anchor.get("href") or "").strip()
+            if href:
+                abs_href = urllib.parse.urljoin("https://www.craigslist.org", href)
+                from_url = extract_seller_type_from_url(abs_href)
+                if from_url:
+                    found.add(from_url)
+
+        visible = _visible_nav_text(node)
+        from_text = _classify_seller_text(visible, strict_for_sale=strict_for_sale)
+        if from_text:
+            found.add(from_text)
+
+    if len(found) == 1:
+        return next(iter(found))
+    return None
+
+
 def _extract_seller_type_from_soup(
-    soup: BeautifulSoup, *, final_url: str | None = None
+    soup: BeautifulSoup,
+    *,
+    final_url: str | None = None,
+    ld_objects: list[dict[str, Any]] | None = None,
 ) -> str | None:
-    """Determine 'owner' or 'dealer' from redirect URL, canonical link, or Craigslist breadcrumbs."""
+    """Determine 'owner' or 'dealer' from redirect URL, canonical link, JSON-LD, or nav breadcrumbs."""
     if final_url:
         from_final = extract_seller_type_from_url(final_url)
         if from_final:
@@ -193,21 +335,22 @@ def _extract_seller_type_from_soup(
             if from_canonical:
                 return from_canonical
 
-    for crumb in soup.select("li.crumb.category, .breadcrumbs li.category, .breadcrumbs a"):
-        anchor = crumb if crumb.name == "a" else crumb.find("a", href=True)
-        if anchor and anchor.get("href"):
-            abs_href = urllib.parse.urljoin("https://www.craigslist.org", str(anchor["href"]).strip())
-            from_crumb_url = extract_seller_type_from_url(abs_href)
-            if from_crumb_url:
-                return from_crumb_url
+    if ld_objects:
+        from_ld = _extract_seller_type_from_json_ld(ld_objects)
+        if from_ld:
+            return from_ld
 
-        text_lower = " ".join(crumb.get_text(" ", strip=True).lower().split())
-        has_dealer = "by dealer" in text_lower
-        has_owner = "by owner" in text_lower
-        if has_dealer and not has_owner:
-            return "dealer"
-        if has_owner and not has_dealer:
-            return "owner"
+    crumb_nodes = soup.select(
+        '[class*="breadcrumb" i], [class*="crumb" i], nav[aria-label*="breadcrumb" i]'
+    )
+    from_crumbs = _collect_seller_signals_from_nav(crumb_nodes, strict_for_sale=False)
+    if from_crumbs:
+        return from_crumbs
+
+    header_nav_nodes = soup.select("header, nav")
+    from_header_nav = _collect_seller_signals_from_nav(header_nav_nodes, strict_for_sale=True)
+    if from_header_nav:
+        return from_header_nav
 
     return None
 
@@ -220,25 +363,19 @@ def extract_craigslist_page_details(
     Returns (plain_text, is_expired, is_blocked, seller_type). Raw HTML is never returned or persisted.
     """
     soup = BeautifulSoup(html_text, "html.parser")
-    seller_type = _extract_seller_type_from_soup(soup, final_url=final_url)
+    ld_objects = _iter_json_ld_objects(soup)
+    seller_type = _extract_seller_type_from_soup(
+        soup, final_url=final_url, ld_objects=ld_objects
+    )
 
     # Grab JSON-LD description before removing <script> tags (useful fallback if DOM changes).
     json_ld_desc: str | None = None
-    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
-        raw_json = script.string or script.get_text() or ""
-        try:
-            data = json.loads(raw_json)
-        except (TypeError, ValueError):
-            continue
-        candidates = data if isinstance(data, list) else [data]
-        for entry in candidates:
-            if isinstance(entry, dict) and isinstance(entry.get("description"), str):
-                desc = entry["description"].strip()
-                if desc:
-                    json_ld_desc = desc
-                    break
-        if json_ld_desc:
-            break
+    for entry in ld_objects:
+        if isinstance(entry.get("description"), str):
+            desc = entry["description"].strip()
+            if desc:
+                json_ld_desc = desc
+                break
 
     meta_desc: str | None = None
     meta_tag = soup.find("meta", attrs={"name": "description"})
@@ -414,6 +551,13 @@ def fetch_craigslist_page_http(
             error="Page loaded but no listing description could be extracted.",
         )
 
+    if seller_type is None:
+        logger.debug(
+            "Fetched Craigslist page %s (final=%s) without detectable seller_type",
+            safe_url,
+            final_url,
+        )
+
     return PageFetchOutcome(
         status="fetched",
         page_text=page_text,
@@ -487,8 +631,8 @@ def fetch_pending_listing_pages(
 ) -> PageBatchStats:
     """Fetch pending active listing pages politely, stopping immediately on HTTP 403/429."""
     stats = PageBatchStats()
-    # ponytail: already-fetched /view/d/ listings with seller_type=None are not auto-re-fetched in
-    # background to stay polite to Craigslist; click "Fetch Page Now" on detail view to backfill.
+    # ponytail: also backfill already-fetched rows missing seller_type, still bounded by
+    # page_fetch_attempts < max_attempts (3) so stubborn pages never loop indefinitely.
     with session_factory() as session:
         candidate_ids = list(
             session.execute(
@@ -499,6 +643,10 @@ def fetch_pending_listing_pages(
                         Listing.page_fetch_status.is_(None),
                         Listing.page_fetch_status.in_(
                             [PageFetchStatus.FAILED.value, PageFetchStatus.BLOCKED.value]
+                        ),
+                        and_(
+                            Listing.page_fetch_status == PageFetchStatus.FETCHED.value,
+                            Listing.seller_type.is_(None),
                         ),
                     ),
                     Listing.page_fetch_attempts < max_attempts,
