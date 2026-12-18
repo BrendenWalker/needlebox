@@ -75,8 +75,8 @@ def create_db_engine(target: str) -> Engine:
             url,
             future=True,
             pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10,
+            pool_size=2,
+            max_overflow=3,
             pool_recycle=1800,
             connect_args={"connect_timeout": 10},
         )
