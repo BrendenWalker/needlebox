@@ -32,6 +32,8 @@ docker compose up -d --build
 
 Open `http://127.0.0.1:8080` in your browser.
 
+For production deployments from GHCR via Portainer, see `portainer-stack.example.yaml`.
+
 ## Switching to Production Mode (Delete After Persist)
 
 Once you have verified that Needlebox parses your real Craigslist notifications and forwards non-search mail cleanly, you can enable server cleanup in `.env`:
