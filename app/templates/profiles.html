@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Search Profiles - Needlebox{% endblock %}
+{% block content %}
+<h1>Search Profiles</h1>
+<p class="muted">
+  Define generic, reusable criteria to filter and score listings on the dashboard.
+  All keyword rules use plain case-insensitive matching (comma-separated, minimum 2 characters).
+</p>
+
+<div class="card">
+  <h2>{% if editing_profile %}Edit Profile: {{ editing_profile.name }}{% else %}Create New Profile{% endif %}</h2>
+
+  {% if form_error %}
+  <div class="alert alert-error" role="alert">{{ form_error }}</div>
+  {% endif %}
+
+  <form method="post" action="{% if editing_profile %}/profiles/{{ editing_profile.id }}{% else %}/profiles{% endif %}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="profile-form-grid">
+      <div class="form-field">
+        <label for="prof-name">Profile Name *</label>
+        <input id="prof-name" type="text" name="name" required maxlength="120"
+               value="{{ form_values.name }}" placeholder="e.g., Local budget target">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-source">Search Source Filter (optional)</label>
+        <input id="prof-source" type="text" name="source_name_filter" maxlength="255"
+               value="{{ form_values.source_name_filter }}" placeholder="Matches Craigslist saved-search name">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-region">Region Filter (optional)</label>
+        <input id="prof-region" type="text" name="region_filter" maxlength="128"
+               value="{{ form_values.region_filter }}" placeholder="e.g., seattle, portland">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-min-price">Minimum Price ($)</label>
+        <input id="prof-min-price" type="text" inputmode="numeric" name="min_price"
+               value="{{ form_values.min_price }}" placeholder="Optional floor">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-ideal-price">Ideal Max Price ($)</label>
+        <input id="prof-ideal-price" type="text" inputmode="numeric" name="ideal_max_price"
+               value="{{ form_values.ideal_max_price }}" placeholder="Target ceiling">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-max-price">Hard Max Price ($)</label>
+        <input id="prof-max-price" type="text" inputmode="numeric" name="max_price"
+               value="{{ form_values.max_price }}" placeholder="Exclude above this">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-required">Required Keywords (comma-separated)</label>
+        <input id="prof-required" type="text" name="required_keywords"
+               value="{{ form_values.required_keywords }}" placeholder="All terms should appear">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-preferred">Preferred Keywords (comma-separated)</label>
+        <input id="prof-preferred" type="text" name="preferred_keywords"
+               value="{{ form_values.preferred_keywords }}" placeholder="Bonus terms that boost score">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-excluded">Excluded Keywords (comma-separated)</label>
+        <input id="prof-excluded" type="text" name="excluded_keywords"
+               value="{{ form_values.excluded_keywords }}" placeholder="e.g., salvage, broken, parts only">
+      </div>
+
+      <div class="form-field">
+        <label for="prof-locations">Preferred Locations (comma-separated)</label>
+        <input id="prof-locations" type="text" name="preferred_locations"
+               value="{{ form_values.preferred_locations }}" placeholder="Cities or neighborhoods">
+      </div>
+    </div>
+
+    <div class="form-field">
+      <label for="prof-notes">Notes (optional)</label>
+      <textarea id="prof-notes" name="notes" rows="2" placeholder="Target specs, reminders, or threshold rationale...">{{ form_values.notes }}</textarea>
+    </div>
+
+    <div class="toolbar">
+      <button class="btn btn-primary" type="submit">
+        {% if editing_profile %}Save Changes{% else %}Create Profile{% endif %}
+      </button>
+      {% if editing_profile %}
+      <a class="btn" href="/profiles">Cancel Edit</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Configured Profiles ({{ profile_summaries | length }})</h2>
+  {% if profile_summaries %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Status</th>
+          <th>Price Bounds</th>
+          <th>Scope &amp; Keywords</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in profile_summaries %}
+        {% set prof = item.profile %}
+        <tr>
+          <td>
+            <strong>{{ prof.name }}</strong>
+            {% if prof.notes %}<div class="muted">{{ prof.notes }}</div>{% endif %}
+          </td>
+          <td>
+            {% if prof.is_active %}
+              <span class="badge badge-ok">Active</span>
+            {% else %}
+              <span class="badge badge-unknown">Paused</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if prof.min_price is not none %}Min {{ prof.min_price | format_price }}<br>{% endif %}
+            {% if prof.ideal_max_price is not none %}Ideal &le; {{ prof.ideal_max_price | format_price }}<br>{% endif %}
+            {% if prof.max_price is not none %}Max {{ prof.max_price | format_price }}{% endif %}
+            {% if prof.min_price is none and prof.ideal_max_price is none and prof.max_price is none %}
+              <span class="muted">Any</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if prof.source_name_filter %}<div><strong>Source:</strong> {{ prof.source_name_filter }}</div>{% endif %}
+            {% if prof.region_filter %}<div><strong>Region:</strong> {{ prof.region_filter }}</div>{% endif %}
+            {% if item.required %}<div><strong>Required:</strong> {{ item.required | join(", ") }}</div>{% endif %}
+            {% if item.preferred %}<div><strong>Preferred:</strong> {{ item.preferred | join(", ") }}</div>{% endif %}
+            {% if item.excluded %}<div><strong>Excluded:</strong> {{ item.excluded | join(", ") }}</div>{% endif %}
+            {% if item.locations %}<div><strong>Locations:</strong> {{ item.locations | join(", ") }}</div>{% endif %}
+            {% if not prof.source_name_filter and not prof.region_filter and not item.required and not item.preferred and not item.excluded and not item.locations %}
+              <span class="muted">No keyword or scope filters</span>
+            {% endif %}
+          </td>
+          <td>
+            <div class="toolbar">
+              <a class="btn" href="/?tab=new&profile={{ prof.id }}&sort=profile_match">View Matches</a>
+              <a class="btn" href="/profiles?edit={{ prof.id }}">Edit</a>
+              <form class="inline-form" method="post" action="/profiles/{{ prof.id }}/toggle">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn" type="submit">{% if prof.is_active %}Pause{% else %}Activate{% endif %}</button>
+              </form>
+              <form class="inline-form" method="post" action="/profiles/{{ prof.id }}/delete">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-danger" type="submit">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No search profiles configured yet. Create one above to evaluate listings against your criteria.</p>
+  {% endif %}
+</div>
+{% endblock %}

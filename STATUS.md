@@ -18,11 +18,19 @@ Last updated: 2026-12-18
 - Non-root Docker image (`python:3.13-slim-trixie`), `compose.yaml`, and SHA-pinned GitHub Actions CI + GHCR tag-release workflows.
 - Validated against real 2026 Craigslist saved-search alerts (`alerts@alerts.craigslist.org`, `/view/d/<slug>/<token>`, `/search/area/<region>`, `(0 new results)` handling, and `robot@craigslist.org` account sign-up routing) plus inline SMTP forwarding for strict Exim/HostGator gateways.
 - Verified local Docker Compose build, non-root runtime, Alembic startup migration, localhost-only port binding, and `/api/health`.
-- Automated `pytest` regression suite covering Phase 1 requirements (25/25 passing).
+- Automated `pytest` regression suite covering Phase 1 & Phase 2A requirements (38/38 passing).
+
+## Completed Functionality (Phase 2A – `v0.2.0`)
+
+- **Chronological Price History & Price-Drop Badges**: root-cause chronological reconciliation of `original_asking_price` and `asking_price` from `listing_observations` on ingest/reprocess, native SQLite `Price drops only` filter & `Biggest price drop` sort, compact `-$X` / `+$X` dashboard badges (ignoring `$0`/`$1` placeholders), and full **Price History** timeline on listing detail pages.
+- **Generic, UI-Editable Search Profiles (`/profiles`)**: zero hardcoded trailer bias; CSRF-protected create, edit, pause/activate, and delete workflows with plain-token keyword matching (required, preferred, excluded), optional source/region filters, preferred locations, and validated min/ideal/max price bounds; dashboard profile selector, `Best profile match` sort, `Hide excluded` toggle, and transparent matched/missing reason display.
+- **Advisory Possible-Duplicate / Repost Detection**: canonical `listing_duplicate_links` table (`listing_a_id < listing_b_id`), stdlib `difflib` + Unicode NFKC similarity detector with short-title noise guard, incremental detection on ingest/reprocess, manual full scan (`POST /health/scan-duplicates` and `python -m app.cli scan-duplicates`), single-query bulk badge loading on the dashboard surfacing peer review status, and HTMX Confirm/Dismiss/Reset triage on listing detail pages (never auto-merges or overwrites user decisions).
+- **Opt-In Page Retrieval (`AUTOMATIC_PAGE_RETRIEVAL`)**: SSRF-hardened stdlib HTTPS fetcher (`app/services/page_fetcher.py`) with per-hop `*.craigslist.org` + global-IP redirect validation, 1 MiB response cap, `#postingbody` + `.attrgroup` plain-text extraction, 403/429 batch circuit breaker, manual **Fetch Page Now** & **Paste / Edit Description** fallback on listing detail, `python -m app.cli fetch-pages`, and automatic inclusion of `page_text` in profile evaluation and dashboard search.
+- Alembic migrations `0002_phase2_intelligence` and `0003_page_retrieval` upgrading cleanly from `0001_initial_phase1`.
 
 ## Outstanding Work
 
-- Phase 2 (Listing Intelligence): configurable search profiles, deterministic trailer attribute extraction, suitability scoring, information completeness, price history, verification checklist, user attribute correction, possible duplicate detection, manual detail import, and estimated acquisition cost.
+- Optional future Phase 2B items (if desired later): manual ad-text paste & attribute extraction, verification checklists, and estimated acquisition cost calculator.
 - Phase 3 (Operational Improvements): search-source activity reporting, bulk actions, email retention pruning controls.
 
 ## Known Defects
@@ -50,6 +58,6 @@ Last updated: 2026-12-18
 
 ## Next Implementation Steps
 
-1. Push `main` and tag `v0.1.0` to verify GitHub Actions CI, GHCR container publishing, and GitHub Release creation.
+1. Commit Phase 2A (`v0.2.0`), push `main`, and tag `v0.2.0` to publish the updated GHCR image and GitHub Release.
 2. Enable `DELETE_SOURCE_MESSAGES=true` when ready for unattended production operation.
-3. Begin Phase 2 (Listing Intelligence: trailer attribute extraction, scoring, completeness, checklist, and price history).
+3. Deploy to Portainer / NAS from `ghcr.io/brendenwalker/needlebox:latest` or plan Phase 3 operational improvements.

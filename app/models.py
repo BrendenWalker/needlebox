@@ -7,7 +7,9 @@ from enum import StrEnum
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -84,6 +86,20 @@ class ListingAvailabilityStatus(StrEnum):
     UNKNOWN = "unknown"
     SOLD = "sold"
     EXPIRED = "expired"
+
+
+class DuplicateLinkStatus(StrEnum):
+    CANDIDATE = "candidate"
+    CONFIRMED = "confirmed"
+    DISMISSED = "dismissed"
+
+
+class PageFetchStatus(StrEnum):
+    FETCHED = "fetched"
+    EXPIRED = "expired"
+    BLOCKED = "blocked"
+    FAILED = "failed"
+    MANUAL = "manual"
 
 
 class Base(DeclarativeBase):
@@ -173,6 +189,11 @@ class Listing(Base):
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     region: Mapped[str | None] = mapped_column(String(128), nullable=True)
     excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    page_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    page_fetched_at_utc: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    page_fetch_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    page_fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    page_fetch_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     posting_date_utc: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     review_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=ListingReviewStatus.NEW.value
@@ -315,3 +336,61 @@ class PollRun(Base):
     duplicates_observed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     non_search_received: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class SearchProfile(Base):
+    """Generic, user-editable criteria profile for filtering and evaluating listings."""
+
+    __tablename__ = "search_profiles"
+    __table_args__ = (Index("ix_search_profiles_active", "is_active"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_name_filter: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    region_filter: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    min_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ideal_max_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    required_keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    preferred_keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    excluded_keywords_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    preferred_locations_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    created_at_utc: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+
+class ListingDuplicateLink(Base):
+    """Advisory link between two distinct listings that may be reposts of the same item."""
+
+    __tablename__ = "listing_duplicate_links"
+    __table_args__ = (
+        CheckConstraint("listing_a_id < listing_b_id", name="ck_dup_links_canonical_order"),
+        UniqueConstraint("listing_a_id", "listing_b_id", name="uq_dup_links_pair"),
+        Index("ix_dup_links_a", "listing_a_id"),
+        Index("ix_dup_links_b", "listing_b_id"),
+        Index("ix_dup_links_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    listing_a_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("listings.id", ondelete="CASCADE"), nullable=False
+    )
+    listing_b_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("listings.id", ondelete="CASCADE"), nullable=False
+    )
+    similarity_score: Mapped[float] = mapped_column(Float, nullable=False)
+    reasons_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=DuplicateLinkStatus.CANDIDATE.value
+    )
+    created_at_utc: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
+    updated_at_utc: Mapped[datetime] = mapped_column(
+        UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+    listing_a: Mapped[Listing] = relationship(foreign_keys=[listing_a_id])
+    listing_b: Mapped[Listing] = relationship(foreign_keys=[listing_b_id])

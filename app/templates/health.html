@@ -7,7 +7,27 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="btn btn-primary" type="submit" {% if not imap_configured %}disabled{% endif %}>Poll Now</button>
   </form>
+  <form class="inline-form" method="post" action="/health/scan-duplicates">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn" type="submit">Scan for Reposts</button>
+  </form>
+  <form class="inline-form" method="post" action="/health/fetch-pages">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn" type="submit">Fetch Pending Pages</button>
+  </form>
 </div>
+
+{% if scanned_count is not none %}
+<div class="alert alert-ok" role="status">
+  Repost scan completed: {{ scanned_count }} new candidate repost link(s) found.
+</div>
+{% endif %}
+
+{% if fetched_count is not none %}
+<div class="alert {% if blocked_count and blocked_count > 0 %}alert-error{% else %}alert-ok{% endif %}" role="status">
+  Page retrieval batch completed: {{ fetched_count }} fetched{% if blocked_count and blocked_count > 0 %}, {{ blocked_count }} blocked (circuit breaker paused batch){% endif %}.
+</div>
+{% endif %}
 
 <div class="grid-stats">
   <div class="stat-box">
@@ -46,6 +66,25 @@
   <div class="stat-box">
     <div class="stat-label">Duplicate Observations</div>
     <div class="stat-value">{{ duplicate_observations }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Possible Reposts</div>
+    <div class="stat-value">{{ possible_reposts }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Active Profiles</div>
+    <div class="stat-value">{{ active_profiles_count }}</div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Page Retrieval</div>
+    <div class="stat-value">
+      {% if automatic_page_retrieval %}<span class="badge badge-ok">Auto enabled</span>
+      {% else %}<span class="badge">Manual only</span>{% endif %}
+    </div>
+  </div>
+  <div class="stat-box">
+    <div class="stat-label">Pages Stored</div>
+    <div class="stat-value">{{ pages_fetched_count }}{% if pages_blocked_count %} <span class="badge badge-danger">{{ pages_blocked_count }} blocked</span>{% endif %}</div>
   </div>
   <div class="stat-box">
     <div class="stat-label">Non-Search Messages</div>

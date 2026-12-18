@@ -13,7 +13,11 @@
     {% else %}
       <span>Asking price: <span class="badge badge-unknown">Unknown</span></span>
     {% endif %}
-    {% if listing.original_asking_price is not none and listing.original_asking_price != listing.asking_price %}
+    {% if price_delta is not none and price_delta < 0 %}
+      <span class="badge badge-drop">-{{ (-price_delta) | format_price }} from {{ listing.original_asking_price | format_price }}</span>
+    {% elif price_delta is not none and price_delta > 0 %}
+      <span class="badge badge-warn">+{{ price_delta | format_price }} from {{ listing.original_asking_price | format_price }}</span>
+    {% elif listing.original_asking_price is not none and listing.original_asking_price != listing.asking_price %}
       <span>Original price: {{ listing.original_asking_price | format_price }}</span>
     {% endif %}
     <span>Location: {% if listing.location %}{{ listing.location }}{% else %}<span class="badge badge-unknown">Unknown</span>{% endif %}</span>
@@ -27,7 +31,7 @@
   </p>
 
   {% if listing.excerpt %}
-  <p>{{ listing.excerpt }}</p>
+    <p>{{ listing.excerpt }}</p>
   {% endif %}
 
   <div class="toolbar">
@@ -58,6 +62,134 @@
 </div>
 
 <div class="card">
+  <div class="toolbar">
+    <h2>Listing Description</h2>
+    {% if listing.page_fetch_status == 'fetched' %}
+      <span class="badge badge-ok">Fetched</span>
+    {% elif listing.page_fetch_status == 'manual' %}
+      <span class="badge badge-ok">Manual</span>
+    {% elif listing.page_fetch_status == 'expired' %}
+      <span class="badge badge-warn">Expired</span>
+    {% elif listing.page_fetch_status == 'blocked' %}
+      <span class="badge badge-danger">Blocked</span>
+    {% elif listing.page_fetch_status == 'failed' %}
+      <span class="badge badge-danger">Fetch failed</span>
+    {% else %}
+      <span class="badge badge-unknown">Not retrieved</span>
+    {% endif %}
+    <form class="inline-form" method="post" action="/listings/{{ listing.id }}/fetch-page">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn" type="submit">Fetch Page Now</button>
+    </form>
+  </div>
+
+  {% if listing.page_fetched_at_utc %}
+  <p class="muted">
+    Last retrieved: {{ listing.page_fetched_at_utc | local_dt }}
+    {% if listing.page_fetch_attempts %} &middot; Attempts: {{ listing.page_fetch_attempts }}{% endif %}
+  </p>
+  {% endif %}
+
+  {% if listing.page_fetch_error %}
+  <div class="alert alert-error">{{ listing.page_fetch_error }}</div>
+  {% endif %}
+
+  {% if listing.page_text %}
+  <pre class="listing-page-text">{{ listing.page_text }}</pre>
+  {% else %}
+  <p class="muted">
+    No full page description stored yet. Click <strong>Fetch Page Now</strong>, enable
+    <code>AUTOMATIC_PAGE_RETRIEVAL=true</code> in <code>.env</code>, or paste the ad text below
+    so search profiles and dashboard search can match full listing details.
+  </p>
+  {% endif %}
+
+  <details class="details-box">
+    <summary>Paste / Edit Description Manually</summary>
+    <form method="post" action="/listings/{{ listing.id }}/description">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <p>
+        <label for="listing-page-text">Full listing description (protected from background overwrite)</label>
+        <textarea id="listing-page-text" name="page_text" rows="5" placeholder="Paste Craigslist ad text here...">{{ listing.page_text or "" }}</textarea>
+      </p>
+      <button class="btn btn-primary" type="submit">Save Description</button>
+    </form>
+  </details>
+</div>
+
+{% if price_history %}
+<div class="card">
+  <h2>Price History ({{ price_history | length }})</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Observed</th>
+          <th>Price</th>
+          <th>Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for point in price_history %}
+        <tr>
+          <td>{{ point.observed_at_utc | local_dt }}</td>
+          <td><strong>{{ point.price | format_price }}</strong></td>
+          <td>
+            {% if point.delta is none %}
+              <span class="muted">Initial</span>
+            {% elif point.delta < 0 %}
+              <span class="badge badge-drop">-{{ (-point.delta) | format_price }}</span>
+            {% elif point.delta > 0 %}
+              <span class="badge badge-warn">+{{ point.delta | format_price }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if profile_results %}
+<div class="card">
+  <h2>Search Profile Evaluation</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Profile</th>
+          <th>Result</th>
+          <th>Matched</th>
+          <th>Missing / Excluded</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for prof, ev in profile_results %}
+        <tr>
+          <td><a href="/?tab={{ listing.review_status }}&profile={{ prof.id }}&sort=profile_match">{{ prof.name }}</a></td>
+          <td>
+            {% if ev.status == 'match' %}
+              <span class="badge badge-ok">Fits{% if ev.score is not none %} ({{ ev.score }}%){% endif %}</span>
+            {% elif ev.status == 'partial' %}
+              <span class="badge badge-warn">Partial{% if ev.score is not none %} ({{ ev.score }}%){% endif %}</span>
+            {% else %}
+              <span class="badge badge-danger">Excluded</span>
+            {% endif %}
+          </td>
+          <td>{{ ev.matched_reasons | join(" · ") if ev.matched_reasons else "—" }}</td>
+          <td>{{ ev.failed_reasons | join(" · ") if ev.failed_reasons else "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% include "partials/duplicate_links.html" %}
+
+<div class="card">
   <h2>Notes</h2>
   {% set notes = listing.notes %}
   {% include "partials/notes_list.html" %}
@@ -68,7 +200,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <p>
       <label for="note-body">Add note</label>
-      <textarea id="note-body" name="body" required placeholder="Measurements, seller questions, brake flange notes..."></textarea>
+      <textarea id="note-body" name="body" required placeholder="Measurements, seller questions, inspection notes..."></textarea>
     </p>
     <button class="btn btn-primary" type="submit">Save Note</button>
   </form>

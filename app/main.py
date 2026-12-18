@@ -20,6 +20,7 @@ from app.config import Settings, load_settings
 from app.db import create_db_engine, create_session_factory
 from app.models import Base
 from app.services.ingest import poll_mailbox
+from app.services.page_fetcher import PageFetcherFn, fetch_pending_listing_pages
 from app.web.auth import OptionalBasicAuthMiddleware
 from app.web.csrf import CsrfCookieMiddleware
 from app.web.routes import router
@@ -68,9 +69,11 @@ async def _background_poller(app: FastAPI, stop_event: asyncio.Event) -> None:
     settings: Settings = app.state.settings
     interval = settings.email.polling_interval_seconds
     logger.info(
-        "Background mailbox poller started (interval=%ss, delete_source_messages=%s)",
+        "Background mailbox poller started (interval=%ss, delete_source_messages=%s, "
+        "automatic_page_retrieval=%s)",
         interval,
         settings.email.retention.delete_source_messages,
+        settings.listings.automatic_page_retrieval,
     )
     while not stop_event.is_set():
         try:
@@ -89,6 +92,28 @@ async def _background_poller(app: FastAPI, stop_event: asyncio.Event) -> None:
         except Exception:
             logger.exception("Unhandled error during background mailbox poll")
 
+        if settings.listings.automatic_page_retrieval and not stop_event.is_set():
+            try:
+                async with app.state.fetch_lock:
+                    stats = await asyncio.to_thread(
+                        fetch_pending_listing_pages,
+                        app.state.session_factory,
+                        fetcher=app.state.page_fetcher,
+                        stop_check=stop_event.is_set,
+                    )
+                    if stats.attempted > 0:
+                        logger.info(
+                            "Background page retrieval finished (attempted=%s fetched=%s "
+                            "expired=%s blocked=%s failed=%s)",
+                            stats.attempted,
+                            stats.fetched,
+                            stats.expired,
+                            stats.blocked,
+                            stats.failed,
+                        )
+            except Exception:
+                logger.exception("Unhandled error during background page retrieval")
+
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=interval)
         except TimeoutError:
@@ -103,6 +128,7 @@ def create_app(
     auto_create_tables: bool = False,
     mailbox_client_factory: Callable[[Settings], Any] | None = None,
     forwarder_factory: Callable[[Settings], Any] | None = None,
+    page_fetcher: PageFetcherFn | None = None,
 ) -> FastAPI:
     cfg = settings or load_settings()
     _configure_logging(cfg.application.log_level)
@@ -165,8 +191,10 @@ def create_app(
     app.state.session_factory = session_factory
     app.state.templates = templates
     app.state.poll_lock = asyncio.Lock()
+    app.state.fetch_lock = asyncio.Lock()
     app.state.mailbox_client_factory = mailbox_client_factory
     app.state.forwarder_factory = forwarder_factory
+    app.state.page_fetcher = page_fetcher
 
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(

@@ -42,6 +42,7 @@ from app.models import (
 )
 from app.parsing.base import NotificationParser, ParsedListing
 from app.parsing.craigslist import CraigslistNotificationParser
+from app.services.intelligence import detect_duplicates_for_listing, reconcile_listing_prices
 from app.services.sanitize import sanitize_attachment_name, sanitize_email_html
 
 logger = logging.getLogger(__name__)
@@ -294,6 +295,17 @@ def _upsert_listing_and_observation(
                 observed_at_utc=observed_at,
             )
         )
+    else:
+        # Keep observation synced on reprocess if parser output improved.
+        existing_obs.observed_title = parsed.title
+        existing_obs.observed_price = parsed.asking_price
+        existing_obs.observed_url = parsed.observed_url[:1024]
+        if search_source is not None:
+            existing_obs.search_source_id = search_source.id
+
+    session.flush()
+    reconcile_listing_prices(session, listing)
+    detect_duplicates_for_listing(session, listing)
     return is_new_listing, (not is_new_listing)
 
 

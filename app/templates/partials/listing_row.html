@@ -1,3 +1,6 @@
+{% set delta = price_deltas.get(listing.id) if price_deltas is defined else None %}
+{% set peval = profile_evals.get(listing.id) if profile_evals is defined else None %}
+{% set dups = duplicate_map.get(listing.id, []) if duplicate_map is defined else [] %}
 <article class="listing-row" id="listing-row-{{ listing.id }}">
   <div class="listing-main">
     <div class="listing-title">
@@ -8,6 +11,32 @@
         <strong>{{ listing.asking_price | format_price }}</strong>
       {% else %}
         <span class="badge badge-unknown">Price unknown</span>
+      {% endif %}
+
+      {% if delta is not none and delta < 0 %}
+        <span class="badge badge-drop" title="Original price {{ listing.original_asking_price | format_price }}">-{{ (-delta) | format_price }}</span>
+      {% elif delta is not none and delta > 0 %}
+        <span class="badge badge-warn" title="Original price {{ listing.original_asking_price | format_price }}">+{{ delta | format_price }}</span>
+      {% endif %}
+
+      {% if peval is not none %}
+        {% if peval.status == 'match' %}
+          <span class="badge badge-ok">Fits{% if peval.score is not none %} {{ peval.score }}%{% endif %}</span>
+        {% elif peval.status == 'partial' %}
+          <span class="badge badge-warn">Partial{% if peval.score is not none %} {{ peval.score }}%{% endif %}</span>
+        {% else %}
+          <span class="badge badge-danger">Excluded</span>
+        {% endif %}
+      {% endif %}
+
+      {% if dups %}
+        {% set top_dup = dups[0] %}
+        <a class="badge badge-repost" href="/listings/{{ listing.id }}#duplicate-links-card"
+           title="{{ top_dup.reasons | join(' · ') }}">
+          {% if top_dup.status == 'confirmed' %}Repost{% else %}Possible repost{% endif %}
+          of #{{ top_dup.peer.id }} ({{ top_dup.peer.review_status | status_label }})
+          {% if dups | length > 1 %}+{{ (dups | length) - 1 }}{% endif %}
+        </a>
       {% endif %}
 
       {% if listing.location %}
@@ -24,6 +53,18 @@
       <span>Seen {{ listing.observations | length }}x</span>
       <span class="badge">{{ listing.review_status | status_label }}</span>
     </div>
+    {% if peval is not none and (peval.matched_reasons or peval.failed_reasons) %}
+    <div class="profile-reasons muted">
+      {% if peval.status == 'excluded' and peval.failed_reasons %}
+        {{ peval.failed_reasons[:2] | join(" · ") }}
+      {% elif peval.matched_reasons %}
+        {{ peval.matched_reasons[:3] | join(" · ") }}
+        {% if peval.failed_reasons %} &middot; Missing: {{ peval.failed_reasons[0] }}{% endif %}
+      {% elif peval.failed_reasons %}
+        {{ peval.failed_reasons[:2] | join(" · ") }}
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
 
   <div class="listing-actions">
@@ -40,6 +81,7 @@
       <input type="hidden" name="new_status" value="flagged">
       <input type="hidden" name="current_tab" value="{{ active_tab }}">
       <input type="hidden" name="source" value="dashboard">
+      {% if selected_profile_id %}<input type="hidden" name="profile_id" value="{{ selected_profile_id }}">{% endif %}
       <button class="btn btn-flag" type="submit">Save</button>
     </form>
     {% endif %}
@@ -53,6 +95,7 @@
       <input type="hidden" name="new_status" value="rejected">
       <input type="hidden" name="current_tab" value="{{ active_tab }}">
       <input type="hidden" name="source" value="dashboard">
+      {% if selected_profile_id %}<input type="hidden" name="profile_id" value="{{ selected_profile_id }}">{% endif %}
       <button class="btn btn-danger" type="submit">Reject</button>
     </form>
     {% endif %}
@@ -66,6 +109,7 @@
       <input type="hidden" name="new_status" value="archived">
       <input type="hidden" name="current_tab" value="{{ active_tab }}">
       <input type="hidden" name="source" value="dashboard">
+      {% if selected_profile_id %}<input type="hidden" name="profile_id" value="{{ selected_profile_id }}">{% endif %}
       <button class="btn" type="submit">Archive</button>
     </form>
     {% endif %}
@@ -79,6 +123,7 @@
       <input type="hidden" name="new_status" value="new">
       <input type="hidden" name="current_tab" value="{{ active_tab }}">
       <input type="hidden" name="source" value="dashboard">
+      {% if selected_profile_id %}<input type="hidden" name="profile_id" value="{{ selected_profile_id }}">{% endif %}
       <button class="btn" type="submit">Restore</button>
     </form>
     {% endif %}

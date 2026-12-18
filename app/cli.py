@@ -7,12 +7,20 @@ import re
 import sys
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.config import load_settings
 from app.db import create_db_engine, create_session_factory
-from app.models import Base, EmailMessage, EmailProcessingState
+from app.models import (
+    Base,
+    DuplicateLinkStatus,
+    EmailMessage,
+    EmailProcessingState,
+    ListingDuplicateLink,
+)
 from app.services.ingest import poll_mailbox, reprocess_email
+from app.services.intelligence import scan_all_possible_duplicates
+from app.services.page_fetcher import fetch_pending_listing_pages
 
 _EMAIL_ADDR_RE = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
@@ -126,6 +134,41 @@ def _cmd_reprocess(config_path: str | None, email_id: int | None, failed_only: b
     return 0
 
 
+def _cmd_scan_duplicates(config_path: str | None) -> int:
+    settings = load_settings(config_path)
+    engine = create_db_engine(settings.database.path)
+    session_factory = create_session_factory(engine)
+    with session_factory() as session:
+        created = scan_all_possible_duplicates(session)
+        session.commit()
+        active_total = (
+            session.execute(
+                select(func.count(ListingDuplicateLink.id)).where(
+                    ListingDuplicateLink.status != DuplicateLinkStatus.DISMISSED.value
+                )
+            ).scalar()
+            or 0
+        )
+    print(
+        f"Repost scan complete: {created} new candidate link(s) created "
+        f"({active_total} active candidate/confirmed link(s) total)."
+    )
+    return 0
+
+
+def _cmd_fetch_pages(config_path: str | None, limit: int) -> int:
+    settings = load_settings(config_path)
+    engine = create_db_engine(settings.database.path)
+    session_factory = create_session_factory(engine)
+    stats = fetch_pending_listing_pages(session_factory, max_pages=max(1, limit))
+    print(
+        f"Page fetch complete: attempted={stats.attempted} fetched={stats.fetched} "
+        f"expired={stats.expired} blocked={stats.blocked} failed={stats.failed} "
+        f"circuit_broken={stats.circuit_broken}"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="Needlebox CLI")
     parser.add_argument("--env-file", default=None, help="Path to .env file (defaults to .env)")
@@ -153,6 +196,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Only reprocess parse_failed / requires_review emails",
     )
 
+    sub.add_parser(
+        "scan-duplicates",
+        help="Scan existing listings for possible reposts across different Craigslist posting IDs",
+    )
+
+    fetch = sub.add_parser(
+        "fetch-pages",
+        help="Retrieve pending Craigslist listing page descriptions politely (bounded batch)",
+    )
+    fetch.add_argument("--limit", type=int, default=10, help="Maximum listing pages to fetch")
+
     args = parser.parse_args(argv)
     if args.command == "poll-once":
         return _cmd_poll_once(args.env_file)
@@ -160,6 +214,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_dump_fixtures(args.env_file, args.out, args.limit, redact=not args.no_redact)
     if args.command == "reprocess":
         return _cmd_reprocess(args.env_file, args.email_id, args.failed_only)
+    if args.command == "scan-duplicates":
+        return _cmd_scan_duplicates(args.env_file)
+    if args.command == "fetch-pages":
+        return _cmd_fetch_pages(args.env_file, args.limit)
     return 1
 
 

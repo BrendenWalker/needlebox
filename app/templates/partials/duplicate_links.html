@@ -1,0 +1,85 @@
+<div class="card" id="duplicate-links-card">
+  <h2>Possible Reposts ({{ duplicate_peers | length }})</h2>
+  {% if duplicate_peers %}
+  <p class="muted">
+    Advisory matches across different Craigslist posting IDs. Needlebox never auto-merges listings;
+    confirm or dismiss each pair below.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Related Listing</th>
+          <th>Status</th>
+          <th>Price</th>
+          <th>Match &amp; Reasons</th>
+          <th>Triage</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in duplicate_peers %}
+        <tr>
+          <td>
+            <a href="/listings/{{ item.peer.id }}"><strong>#{{ item.peer.id }}</strong> {{ item.peer.title }}</a>
+            {% if item.peer.location or item.peer.region %}
+              <div class="muted">{{ item.peer.location or "" }}{% if item.peer.location and item.peer.region %} &middot; {% endif %}{{ item.peer.region or "" }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <span class="badge">{{ item.peer.review_status | status_label }}</span>
+          </td>
+          <td>{{ item.peer.asking_price | format_price }}</td>
+          <td>
+            <span class="badge {% if item.status == 'confirmed' %}badge-repost{% elif item.status == 'dismissed' %}badge-unknown{% else %}badge-warn{% endif %}">
+              {{ item.status }} ({{ (item.similarity_score * 100) | round | int }}%)
+            </span>
+            {% if item.reasons %}
+              <div class="muted">{{ item.reasons | join(" · ") }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="toolbar">
+              {% if item.status != 'confirmed' %}
+              <form class="inline-form" method="post" action="/duplicates/{{ item.link_id }}/status"
+                    hx-post="/duplicates/{{ item.link_id }}/status"
+                    hx-target="#duplicate-links-card"
+                    hx-swap="outerHTML">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="listing_id" value="{{ listing.id }}">
+                <input type="hidden" name="new_status" value="confirmed">
+                <button class="btn btn-flag" type="submit">Confirm Repost</button>
+              </form>
+              {% endif %}
+              {% if item.status != 'dismissed' %}
+              <form class="inline-form" method="post" action="/duplicates/{{ item.link_id }}/status"
+                    hx-post="/duplicates/{{ item.link_id }}/status"
+                    hx-target="#duplicate-links-card"
+                    hx-swap="outerHTML">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="listing_id" value="{{ listing.id }}">
+                <input type="hidden" name="new_status" value="dismissed">
+                <button class="btn" type="submit">Dismiss</button>
+              </form>
+              {% endif %}
+              {% if item.status != 'candidate' %}
+              <form class="inline-form" method="post" action="/duplicates/{{ item.link_id }}/status"
+                    hx-post="/duplicates/{{ item.link_id }}/status"
+                    hx-target="#duplicate-links-card"
+                    hx-swap="outerHTML">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="listing_id" value="{{ listing.id }}">
+                <input type="hidden" name="new_status" value="candidate">
+                <button class="btn" type="submit">Reset</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No possible reposts detected for this listing.</p>
+  {% endif %}
+</div>
