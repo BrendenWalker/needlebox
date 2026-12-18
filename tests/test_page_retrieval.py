@@ -26,6 +26,7 @@ from app.services.page_fetcher import (
     PageFetchOutcome,
     UnsafeFetchUrlError,
     _SafeCraigslistRedirectHandler,
+    extract_craigslist_page_details,
     extract_craigslist_page_text,
     fetch_pending_listing_pages,
     validate_craigslist_fetch_url,
@@ -143,6 +144,40 @@ def test_extract_craigslist_page_text_handles_body_attrs_expired_and_blocked() -
     assert text_blk is None and is_exp2 is False and is_blk2 is True
 
 
+def test_extract_craigslist_page_details_detects_seller_type_from_redirect_canonical_and_breadcrumbs() -> None:
+    base_body = "<section id='postingbody'>6x12 enclosed trailer with ramp door. NO DEALERS please.</section>"
+
+    # 1. Redirect final_url takes priority (even if body mentions "NO DEALERS").
+    _, _, _, s1 = extract_craigslist_page_details(
+        f"<html><body>{base_body}</body></html>",
+        final_url="https://reno.craigslist.org/tro/d/trailer/7812345678.html",
+    )
+    assert s1 == "owner"
+
+    # 2. Canonical <link> when final_url is a /view/d/ link.
+    _, _, _, s2 = extract_craigslist_page_details(
+        f"<html><head><link rel='canonical' href='https://reno.craigslist.org/trb/d/trailer/7812345678.html'></head><body>{base_body}</body></html>",
+        final_url="https://www.craigslist.org/view/d/trailer/abcDEF123456",
+    )
+    assert s2 == "dealer"
+
+    # 3. Breadcrumb category link (/search/trb).
+    _, _, _, s3 = extract_craigslist_page_details(
+        f"<html><body><ul class='breadcrumbs'><li class='crumb category'><p><a href='/search/trb'>trailers</a></p></li></ul>{base_body}</body></html>",
+    )
+    assert s3 == "dealer"
+
+    # 4. Breadcrumb category text ("trailers - by owner") without category href.
+    _, _, _, s4 = extract_craigslist_page_details(
+        f"<html><body><ul class='breadcrumbs'><li class='crumb category'><p>trailers - by owner</p></li></ul>{base_body}</body></html>",
+    )
+    assert s4 == "owner"
+
+    # 5. No category signal -> None (never guesses from body text).
+    _, _, _, s5 = extract_craigslist_page_details(f"<html><body>{base_body}</body></html>")
+    assert s5 is None
+
+
 def test_batch_fetcher_skips_rejected_and_manual_and_breaks_circuit_on_block(
     db_session_factory,
 ) -> None:
@@ -245,6 +280,7 @@ def test_web_fetch_and_manual_paste_feed_profile_scoring_and_dashboard_search(
         return PageFetchOutcome(
             status="fetched",
             page_text="Includes rear ramp door, electric brakes, and clean title in hand.",
+            seller_type="dealer",
             http_status=200,
         )
 
@@ -267,11 +303,12 @@ def test_web_fetch_and_manual_paste_feed_profile_scoring_and_dashboard_search(
         )
         assert resp.status_code == 303
 
-        # Profile now matches 100% and dashboard ?q= finds text inside page_text!
+        # Profile now matches 100%, dashboard ?q= finds page_text, and seller badge shows Dealer.
         dash = client.get(f"/?tab=new&profile={profile_id}&q=electric+brakes")
         assert dash.status_code == 200
         assert "Clean Cargo Unit" in dash.text
         assert "Fits 100%" in dash.text
+        assert "badge-dealer" in dash.text
 
         # Manual paste overrides and sets status to manual.
         paste = client.post(
@@ -315,14 +352,20 @@ def test_alembic_upgrade_0002_to_0003_and_downgrade(tmp_path: Path) -> None:
     assert "page_text" not in cols_v2
 
     command.upgrade(alembic_cfg, "head")
-    cols_v3 = {c["name"] for c in inspect(engine).get_columns("listings")}
+    cols_v4 = {c["name"] for c in inspect(engine).get_columns("listings")}
     assert {
         "page_text",
         "page_fetched_at_utc",
         "page_fetch_status",
         "page_fetch_error",
         "page_fetch_attempts",
-    }.issubset(cols_v3)
+        "seller_type",
+    }.issubset(cols_v4)
+
+    command.downgrade(alembic_cfg, "0003_page_retrieval")
+    cols_v3 = {c["name"] for c in inspect(engine).get_columns("listings")}
+    assert "seller_type" not in cols_v3
+    assert "page_text" in cols_v3
 
     command.downgrade(alembic_cfg, "0002_phase2_intelligence")
     cols_down = {c["name"] for c in inspect(engine).get_columns("listings")}

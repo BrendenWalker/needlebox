@@ -380,6 +380,16 @@ th {
   color: #4a148c;
 }
 
+.badge-owner {
+  background: #e3f2fd;
+  color: #0d47a1;
+}
+
+.badge-dealer {
+  background: #fff3e0;
+  color: #9a3412;
+}
+
 .checkbox-inline {
   display: inline-flex;
   align-items: center;

@@ -4,10 +4,21 @@
 <p><a href="/?tab={{ listing.review_status }}">&larr; Back to {{ listing.review_status | status_label }} listings</a></p>
 
 <div class="card">
+  {% set seller = listing | seller_type %}
   <h1>{{ listing.title }}</h1>
   <div class="listing-meta">
     <span>Status: <strong>{{ listing.review_status | status_label }}</strong></span>
     <span>Availability: <span class="badge badge-unknown">{{ listing.availability_status }}</span></span>
+    <span>
+      Seller:
+      {% if seller == 'owner' %}
+        <span class="badge badge-owner">By Owner</span>
+      {% elif seller == 'dealer' %}
+        <span class="badge badge-dealer">Dealer</span>
+      {% else %}
+        <span class="badge badge-unknown" title="Fetch listing page to detect by owner vs. dealer">Unknown</span>
+      {% endif %}
+    </span>
     {% if listing.asking_price is not none %}
       <span>Asking price: <strong>{{ listing.asking_price | format_price }}</strong></span>
     {% else %}

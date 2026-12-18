@@ -13,6 +13,7 @@ from app.parsing.url_utils import (
     NormalizedCraigslistUrl,
     extract_craigslist_url_info,
     extract_search_area_region,
+    extract_seller_type_from_url,
 )
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+", re.IGNORECASE)
@@ -113,6 +114,22 @@ def _extract_area_region_from_body(plain_text: str | None, raw_html: str | None)
     return None
 
 
+def _extract_search_seller_type_from_body(plain_text: str | None, raw_html: str | None) -> str | None:
+    """Return 'owner' or 'dealer' only if saved-search footer links unambiguously specify one."""
+    blob = "\n".join(part for part in (raw_html or "", plain_text or "") if part)
+    found: set[str] = set()
+    for match in _URL_RE.finditer(blob):
+        raw_url = html.unescape(match.group(0))
+        if "/search/" not in raw_url.lower():
+            continue
+        seller = extract_seller_type_from_url(raw_url)
+        if seller:
+            found.add(seller)
+    if len(found) == 1:
+        return next(iter(found))
+    return None
+
+
 class CraigslistNotificationParser:
     """Parses plain-text, HTML, and multipart Craigslist saved-search notifications."""
 
@@ -126,6 +143,7 @@ class CraigslistNotificationParser:
         subject = _clean_text(str(msg.get("Subject") or ""))
         search_name, expected_count = _extract_subject_metadata(subject)
         search_area_region = _extract_area_region_from_body(plain_text, raw_html)
+        search_seller_type = _extract_search_seller_type_from_body(plain_text, raw_html)
         warnings: list[str] = []
 
         # Merge listings keyed by external_id (or canonical_url fallback) so duplicate links
@@ -135,13 +153,19 @@ class CraigslistNotificationParser:
 
         if raw_html:
             for item in self._parse_html(
-                raw_html, search_name=search_name, fallback_region=search_area_region
+                raw_html,
+                search_name=search_name,
+                fallback_region=search_area_region,
+                fallback_seller_type=search_seller_type,
             ):
                 self._merge_item(merged, order, item)
 
         if plain_text:
             for item in self._parse_plain_text(
-                plain_text, search_name=search_name, fallback_region=search_area_region
+                plain_text,
+                search_name=search_name,
+                fallback_region=search_area_region,
+                fallback_seller_type=search_seller_type,
             ):
                 self._merge_item(merged, order, item)
 
@@ -194,6 +218,7 @@ class CraigslistNotificationParser:
             ),
             location=existing.location or candidate.location,
             region=existing.region or candidate.region,
+            seller_type=existing.seller_type or candidate.seller_type,
             excerpt=existing.excerpt or candidate.excerpt,
             posting_date_utc=existing.posting_date_utc or candidate.posting_date_utc,
             search_name=existing.search_name or candidate.search_name,
@@ -205,6 +230,7 @@ class CraigslistNotificationParser:
         *,
         search_name: str | None,
         fallback_region: str | None,
+        fallback_seller_type: str | None = None,
     ) -> list[ParsedListing]:
         soup = BeautifulSoup(raw_html, "html.parser")
         results: list[ParsedListing] = []
@@ -251,6 +277,7 @@ class CraigslistNotificationParser:
                     asking_price=price,
                     location=location,
                     region=url_info.region or fallback_region,
+                    seller_type=url_info.seller_type or fallback_seller_type,
                     excerpt=excerpt,
                     search_name=search_name,
                 )
@@ -277,6 +304,7 @@ class CraigslistNotificationParser:
         *,
         search_name: str | None,
         fallback_region: str | None,
+        fallback_seller_type: str | None = None,
     ) -> list[ParsedListing]:
         lines = [line.rstrip() for line in plain_text.splitlines()]
         results: list[ParsedListing] = []
@@ -332,6 +360,7 @@ class CraigslistNotificationParser:
                         asking_price=price,
                         location=location,
                         region=url_info.region or fallback_region,
+                        seller_type=url_info.seller_type or fallback_seller_type,
                         excerpt=None,
                         search_name=search_name,
                     )

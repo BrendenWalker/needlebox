@@ -60,8 +60,72 @@ def test_regression_8_xss_and_remote_images_sanitized_with_strict_csp(tmp_db_pat
         assert "passwd" in body
 
         csp = resp.headers.get("Content-Security-Policy", "")
-        assert "img-src 'none'" in csp
+        assert "img-src 'self'" in csp
         assert "script-src 'self'" in csp
+
+
+def test_favicon_served_and_linked_under_strict_csp(tmp_db_path: str) -> None:
+    """Pages link to local SVG favicon, /static/favicon.svg serves cleanly, and /favicon.ico redirects."""
+    settings = make_test_settings(tmp_db_path, forwarding_enabled=False)
+    app = create_app(settings, start_poller=False, auto_create_tables=True)
+
+    with TestClient(app) as client:
+        dash = client.get("/")
+        assert dash.status_code == 200
+        assert '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">' in dash.text
+        assert "img-src 'self'" in dash.headers.get("Content-Security-Policy", "")
+
+        svg = client.get("/static/favicon.svg")
+        assert svg.status_code == 200
+        assert "image/svg+xml" in svg.headers.get("content-type", "")
+        assert "<svg" in svg.text
+        assert "<script" not in svg.text.lower()
+
+        ico = client.get("/favicon.ico", follow_redirects=False)
+        assert ico.status_code == 307
+        assert ico.headers["location"] == "/static/favicon.svg"
+
+
+def test_seller_type_badges_render_on_dashboard_and_detail(tmp_db_path: str) -> None:
+    """Listings display By Owner, Dealer, or Seller unknown badges on dashboard and detail pages."""
+    from app.models import Listing
+
+    settings = make_test_settings(tmp_db_path, forwarding_enabled=False)
+    app = create_app(settings, start_poller=False, auto_create_tables=True)
+
+    with app.state.session_factory() as session:
+        l_owner = Listing(
+            external_id="9001",
+            canonical_url="https://reno.craigslist.org/tro/d/owner-trailer/7800009001.html",
+            title="Private Owner 6x12",
+            seller_type=None,  # Legacy classic URL without stored seller_type falls back via URL.
+        )
+        l_dealer = Listing(
+            external_id="9002",
+            canonical_url="https://www.craigslist.org/view/d/dealer-trailer/abcDEF9002",
+            title="Dealer Lot 6x12",
+            seller_type="dealer",
+        )
+        l_unknown = Listing(
+            external_id="9003",
+            canonical_url="https://www.craigslist.org/view/d/unfetched-trailer/abcDEF9003",
+            title="Unfetched Alert Trailer",
+            seller_type=None,
+        )
+        session.add_all([l_owner, l_dealer, l_unknown])
+        session.commit()
+        owner_id, dealer_id, unknown_id = l_owner.id, l_dealer.id, l_unknown.id
+
+    with TestClient(app) as client:
+        dash = client.get("/")
+        assert dash.status_code == 200
+        assert "badge-owner" in dash.text and "By Owner" in dash.text
+        assert "badge-dealer" in dash.text and "Dealer" in dash.text
+        assert "Seller unknown" in dash.text
+
+        assert "By Owner" in client.get(f"/listings/{owner_id}").text
+        assert "Dealer" in client.get(f"/listings/{dealer_id}").text
+        assert "Fetch listing page to detect by owner vs. dealer" in client.get(f"/listings/{unknown_id}").text
 
 
 def test_csrf_enforced_and_dashboard_review_notes_workflow(tmp_db_path: str) -> None:

@@ -27,7 +27,7 @@ from app.models import (
     PageFetchStatus,
     utc_now,
 )
-from app.parsing.url_utils import extract_craigslist_url_info
+from app.parsing.url_utils import extract_craigslist_url_info, extract_seller_type_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ class UnsafeFetchUrlError(ValueError):
 class PageFetchOutcome:
     status: Literal["fetched", "expired", "blocked", "failed"]
     page_text: str | None = None
+    seller_type: str | None = None
     error: str | None = None
     http_status: int | None = None
 
@@ -173,12 +174,53 @@ class _SafeCraigslistRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, validated_next)
 
 
-def extract_craigslist_page_text(html_text: str) -> tuple[str | None, bool, bool]:
-    """Extract clean plain description + attributes from Craigslist HTML.
+def _extract_seller_type_from_soup(
+    soup: BeautifulSoup, *, final_url: str | None = None
+) -> str | None:
+    """Determine 'owner' or 'dealer' from redirect URL, canonical link, or Craigslist breadcrumbs."""
+    if final_url:
+        from_final = extract_seller_type_from_url(final_url)
+        if from_final:
+            return from_final
 
-    Returns (plain_text, is_expired, is_blocked). Raw HTML is never returned or persisted.
+    for link in soup.find_all("link", rel=True):
+        rels = link.get("rel") or []
+        if isinstance(rels, str):
+            rels = [rels]
+        if any(str(r).lower() == "canonical" for r in rels):
+            href = str(link.get("href") or "").strip()
+            from_canonical = extract_seller_type_from_url(href)
+            if from_canonical:
+                return from_canonical
+
+    for crumb in soup.select("li.crumb.category, .breadcrumbs li.category, .breadcrumbs a"):
+        anchor = crumb if crumb.name == "a" else crumb.find("a", href=True)
+        if anchor and anchor.get("href"):
+            abs_href = urllib.parse.urljoin("https://www.craigslist.org", str(anchor["href"]).strip())
+            from_crumb_url = extract_seller_type_from_url(abs_href)
+            if from_crumb_url:
+                return from_crumb_url
+
+        text_lower = " ".join(crumb.get_text(" ", strip=True).lower().split())
+        has_dealer = "by dealer" in text_lower
+        has_owner = "by owner" in text_lower
+        if has_dealer and not has_owner:
+            return "dealer"
+        if has_owner and not has_dealer:
+            return "owner"
+
+    return None
+
+
+def extract_craigslist_page_details(
+    html_text: str, *, final_url: str | None = None
+) -> tuple[str | None, bool, bool, str | None]:
+    """Extract clean plain description + attributes and seller_type from Craigslist HTML.
+
+    Returns (plain_text, is_expired, is_blocked, seller_type). Raw HTML is never returned or persisted.
     """
     soup = BeautifulSoup(html_text, "html.parser")
+    seller_type = _extract_seller_type_from_soup(soup, final_url=final_url)
 
     # Grab JSON-LD description before removing <script> tags (useful fallback if DOM changes).
     json_ld_desc: str | None = None
@@ -205,7 +247,7 @@ def extract_craigslist_page_text(html_text: str) -> tuple[str | None, bool, bool
 
     # Check expired/removed banner before stripping.
     if soup.select_one(".removed, #has_been_removed"):
-        return None, True, False
+        return None, True, False, None
 
     for tag in soup(["script", "style", "noscript", "iframe", "svg"]):
         tag.decompose()
@@ -214,9 +256,9 @@ def extract_craigslist_page_text(html_text: str) -> tuple[str | None, bool, bool
 
     full_lower = soup.get_text(" ", strip=True).lower()
     if any(marker in full_lower for marker in _EXPIRED_MARKERS) and not soup.select_one("#postingbody"):
-        return None, True, False
+        return None, True, False, None
     if any(marker in full_lower for marker in _BLOCKED_MARKERS) and not soup.select_one("#postingbody"):
-        return None, False, True
+        return None, False, True, None
 
     sections: list[str] = []
 
@@ -259,9 +301,18 @@ def extract_craigslist_page_text(html_text: str) -> tuple[str | None, bool, bool
     combined = "\n\n".join(sections).strip()
     combined = _MULTI_BLANK_RE.sub("\n\n", combined)
     if not combined:
-        return None, False, False
+        return None, False, False, seller_type
 
-    return combined[:MAX_PAGE_TEXT_CHARS], False, False
+    return combined[:MAX_PAGE_TEXT_CHARS], False, False, seller_type
+
+
+def extract_craigslist_page_text(html_text: str) -> tuple[str | None, bool, bool]:
+    """Extract clean plain description + attributes from Craigslist HTML.
+
+    Returns (plain_text, is_expired, is_blocked). Raw HTML is never returned or persisted.
+    """
+    text, is_expired, is_blocked, _ = extract_craigslist_page_details(html_text)
+    return text, is_expired, is_blocked
 
 
 def fetch_craigslist_page_http(
@@ -297,6 +348,7 @@ def fetch_craigslist_page_http(
     try:
         with opener.open(req, timeout=timeout) as resp:
             http_status = int(getattr(resp, "status", 200) or 200)
+            final_url = resp.geturl() if hasattr(resp, "geturl") else safe_url
             content_type = (resp.headers.get_content_type() or "").lower()
             if content_type and not any(content_type.startswith(ct) for ct in _ALLOWED_CONTENT_TYPES):
                 return PageFetchOutcome(
@@ -339,7 +391,9 @@ def fetch_craigslist_page_http(
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return PageFetchOutcome(status="failed", error=f"Network error: {exc}")
 
-    page_text, is_expired, is_blocked = extract_craigslist_page_text(html_text)
+    page_text, is_expired, is_blocked, seller_type = extract_craigslist_page_details(
+        html_text, final_url=final_url
+    )
     if is_expired:
         return PageFetchOutcome(
             status="expired",
@@ -355,11 +409,17 @@ def fetch_craigslist_page_http(
     if not page_text:
         return PageFetchOutcome(
             status="failed",
+            seller_type=seller_type,
             http_status=http_status,
             error="Page loaded but no listing description could be extracted.",
         )
 
-    return PageFetchOutcome(status="fetched", page_text=page_text, http_status=http_status)
+    return PageFetchOutcome(
+        status="fetched",
+        page_text=page_text,
+        seller_type=seller_type,
+        http_status=http_status,
+    )
 
 
 def fetch_listing_page(
@@ -394,6 +454,9 @@ def fetch_listing_page(
     elif outcome.status == PageFetchStatus.EXPIRED.value:
         listing.availability_status = ListingAvailabilityStatus.EXPIRED.value
 
+    if outcome.seller_type:
+        listing.seller_type = outcome.seller_type
+
     listing.updated_at_utc = now
     session.commit()
     return outcome
@@ -424,6 +487,8 @@ def fetch_pending_listing_pages(
 ) -> PageBatchStats:
     """Fetch pending active listing pages politely, stopping immediately on HTTP 403/429."""
     stats = PageBatchStats()
+    # ponytail: already-fetched /view/d/ listings with seller_type=None are not auto-re-fetched in
+    # background to stay polite to Craigslist; click "Fetch Page Now" on detail view to backfill.
     with session_factory() as session:
         candidate_ids = list(
             session.execute(

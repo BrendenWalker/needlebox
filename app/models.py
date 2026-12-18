@@ -103,6 +103,11 @@ class PageFetchStatus(StrEnum):
     MANUAL = "manual"
 
 
+class SellerType(StrEnum):
+    OWNER = "owner"
+    DEALER = "dealer"
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -189,6 +194,7 @@ class Listing(Base):
     original_asking_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     region: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    seller_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
     excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     page_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     page_fetched_at_utc: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

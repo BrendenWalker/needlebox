@@ -55,7 +55,7 @@ If parsing or SMTP forwarding later fails, the complete raw email remains safely
 
 - Bound to `127.0.0.1:8080` by default in `compose.yaml`.
 - Email HTML is sanitized with `nh3` (Ammonia), stripping scripts, active content, and remote `<img>` tracking pixels.
-- Every response includes a strict `Content-Security-Policy` (`img-src 'none'; script-src 'self'; style-src 'self'`).
+- Every response includes a strict `Content-Security-Policy` (`img-src 'self'; script-src 'self'; style-src 'self'`).
 - Every state-changing `POST` route verifies a signed double-submit CSRF token.
 - If you expose Needlebox beyond localhost, set `WEB_REQUIRE_AUTH=true`, `WEB_AUTH_USERNAME`, and `WEB_AUTH_PASSWORD` in `.env`, and terminate TLS in a reverse proxy (Caddy, Traefik, or Nginx).
 

@@ -17,6 +17,7 @@ class ParsedListing:
     asking_price: int | None = None
     location: str | None = None
     region: str | None = None
+    seller_type: str | None = None
     excerpt: str | None = None
     posting_date_utc: datetime | None = None
     search_name: str | None = None

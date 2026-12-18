@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from app.parsing.craigslist import CraigslistNotificationParser
-from app.parsing.url_utils import extract_craigslist_url_info
+from app.parsing.url_utils import (
+    DEALER_CATEGORY_CODES,
+    OWNER_CATEGORY_CODES,
+    classify_craigslist_category,
+    extract_craigslist_url_info,
+    extract_seller_type_from_url,
+)
 from app.services.ingest import decode_rfc822
 from tests.conftest import build_raw_email
 
@@ -19,6 +25,90 @@ def test_url_normalization_strips_tracking_and_extracts_id() -> None:
     assert info.canonical_url == (
         "https://reno.craigslist.org/tro/d/sparks-6x12-enclosed-trailer/7812345678.html"
     )
+    assert info.seller_type == "owner"
+
+
+def test_craigslist_seller_type_classification_and_url_extraction() -> None:
+    assert OWNER_CATEGORY_CODES.isdisjoint(DEALER_CATEGORY_CODES)
+
+    # Known tricky Craigslist category codes.
+    assert classify_craigslist_category("tro") == "owner"
+    assert classify_craigslist_category("trb") == "dealer"
+    assert classify_craigslist_category("trd") is None  # skilled trades jobs, NOT trailer dealer
+    assert classify_craigslist_category("tra") is None  # combined all-trailers search code
+    assert classify_craigslist_category("grd") == "owner"  # farm & garden by owner
+    assert classify_craigslist_category("grq") == "dealer"  # farm & garden by dealer
+    assert classify_craigslist_category("emd") == "owner"  # cds/dvds/vhs by owner
+    assert classify_craigslist_category("emq") == "dealer"  # cds/dvds/vhs by dealer
+    assert classify_craigslist_category("boa") == "owner"  # boats by owner
+    assert classify_craigslist_category("boo") is None  # boats combined parent
+    assert classify_craigslist_category("rvs") == "owner"
+    assert classify_craigslist_category("rvd") == "dealer"
+    assert classify_craigslist_category("snw") == "owner"
+    assert classify_craigslist_category("snd") == "dealer"
+
+    # Classic URLs with and without subareas.
+    assert (
+        extract_seller_type_from_url("https://seattle.craigslist.org/tac/trb/d/cargo/7812345678.html")
+        == "dealer"
+    )
+    assert (
+        extract_seller_type_from_url("https://reno.craigslist.org/cto/d/truck/7812345678.html")
+        == "owner"
+    )
+    # 2026 /view/d/ alert URLs have no category in path.
+    assert (
+        extract_seller_type_from_url("https://www.craigslist.org/view/d/reno-trailer/aliwQ8f38RGZOIpEffVizQ")
+        is None
+    )
+    # Saved-search footer URLs with ?cat= or /search/<code>.
+    assert (
+        extract_seller_type_from_url("https://www.craigslist.org/search/area/reno?cat=tro&query=enclosed")
+        == "owner"
+    )
+    assert (
+        extract_seller_type_from_url("https://www.craigslist.org/search/area/reno?cat=trb&query=enclosed")
+        == "dealer"
+    )
+    assert (
+        extract_seller_type_from_url("https://www.craigslist.org/search/area/reno?cat=tra&query=enclosed")
+        is None
+    )
+    assert extract_seller_type_from_url("https://evil.example.com/tro/d/x/7812345678.html") is None
+
+
+def test_parse_2026_alert_inherits_seller_type_from_single_type_footer_only() -> None:
+    owner_raw = build_raw_email(
+        sender='"CL Search Alerts" <alerts@alerts.craigslist.org>',
+        subject="(1 new result) enclosed",
+        html_body=(
+            '<p><a href="https://www.craigslist.org/view/d/reno-6x12/aliwQ8f38RGZOIpEffVizQ">'
+            "6x12 Cargo Trailer</a> - $4,500 (Reno)</p>"
+            '<p><a href="https://www.craigslist.org/search/area/reno?cat=tro&query=enclosed">view all</a></p>'
+        ),
+    )
+    dec = decode_rfc822(owner_raw)
+    res = CraigslistNotificationParser().parse(
+        msg=dec.msg, plain_text=dec.plain_text, raw_html=dec.raw_html
+    )
+    assert len(res.listings) == 1
+    assert res.listings[0].seller_type == "owner"
+
+    mixed_raw = build_raw_email(
+        sender='"CL Search Alerts" <alerts@alerts.craigslist.org>',
+        subject="(1 new result) enclosed",
+        html_body=(
+            '<p><a href="https://www.craigslist.org/view/d/reno-6x12/bliwQ8f38RGZOIpEffVizQ">'
+            "6x12 Cargo Trailer</a> - $4,500 (Reno)</p>"
+            '<p><a href="https://www.craigslist.org/search/area/reno?cat=tra&query=enclosed">view all</a></p>'
+        ),
+    )
+    dec2 = decode_rfc822(mixed_raw)
+    res2 = CraigslistNotificationParser().parse(
+        msg=dec2.msg, plain_text=dec2.plain_text, raw_html=dec2.raw_html
+    )
+    assert len(res2.listings) == 1
+    assert res2.listings[0].seller_type is None
 
 
 def test_url_normalization_rejects_non_listing_and_non_craigslist_urls() -> None:

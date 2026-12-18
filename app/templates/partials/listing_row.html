@@ -1,6 +1,7 @@
 {% set delta = price_deltas.get(listing.id) if price_deltas is defined else None %}
 {% set peval = profile_evals.get(listing.id) if profile_evals is defined else None %}
 {% set dups = duplicate_map.get(listing.id, []) if duplicate_map is defined else [] %}
+{% set seller = listing | seller_type %}
 <article class="listing-row" id="listing-row-{{ listing.id }}">
   <div class="listing-main">
     <div class="listing-title">
@@ -11,6 +12,14 @@
         <strong>{{ listing.asking_price | format_price }}</strong>
       {% else %}
         <span class="badge badge-unknown">Price unknown</span>
+      {% endif %}
+
+      {% if seller == 'owner' %}
+        <span class="badge badge-owner">By Owner</span>
+      {% elif seller == 'dealer' %}
+        <span class="badge badge-dealer">Dealer</span>
+      {% else %}
+        <span class="badge badge-unknown" title="Fetch listing page to detect by owner vs. dealer">Seller unknown</span>
       {% endif %}
 
       {% if delta is not none and delta < 0 %}

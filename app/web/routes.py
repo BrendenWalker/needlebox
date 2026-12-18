@@ -132,6 +132,11 @@ def _parse_optional_int(raw: str | None) -> int | None:
         return None
 
 
+@router.get("/favicon.ico", include_in_schema=False)
+def favicon_redirect() -> RedirectResponse:
+    return RedirectResponse(url="/static/favicon.svg", status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+
 @router.get("/", response_class=HTMLResponse)
 def dashboard(
     request: Request,

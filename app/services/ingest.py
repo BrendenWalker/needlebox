@@ -244,6 +244,7 @@ def _upsert_listing_and_observation(
             original_asking_price=parsed.asking_price,
             location=parsed.location,
             region=parsed.region,
+            seller_type=parsed.seller_type,
             excerpt=parsed.excerpt,
             posting_date_utc=parsed.posting_date_utc,
             review_status=ListingReviewStatus.NEW.value,
@@ -271,6 +272,8 @@ def _upsert_listing_and_observation(
             listing.location = parsed.location
         if parsed.region and not listing.region:
             listing.region = parsed.region
+        if parsed.seller_type and not listing.seller_type:
+            listing.seller_type = parsed.seller_type
         if parsed.excerpt and not listing.excerpt:
             listing.excerpt = parsed.excerpt
         # Deliberately NEVER touch listing.review_status on subsequent observations.

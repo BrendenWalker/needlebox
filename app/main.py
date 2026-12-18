@@ -25,6 +25,7 @@ from app.db import (
     create_session_factory,
 )
 from app.models import Base
+from app.parsing.url_utils import extract_seller_type_from_url
 from app.services.ingest import poll_mailbox
 from app.services.page_fetcher import PageFetcherFn, fetch_pending_listing_pages
 from app.web.auth import OptionalBasicAuthMiddleware
@@ -39,7 +40,7 @@ STATIC_DIR = APP_DIR / "static"
 
 CSP_POLICY = (
     "default-src 'self'; "
-    "img-src 'none'; "
+    "img-src 'self'; "
     "script-src 'self'; "
     "style-src 'self'; "
     "base-uri 'none'; "
@@ -176,9 +177,16 @@ def create_app(
             return "saved"
         return (value or "unknown").replace("_", " ")
 
+    def resolve_seller_type(listing: Any) -> str | None:
+        stored = getattr(listing, "seller_type", None)
+        if stored in ("owner", "dealer"):
+            return str(stored)
+        return extract_seller_type_from_url(getattr(listing, "canonical_url", None))
+
     templates.env.filters["local_dt"] = format_local_dt
     templates.env.filters["format_price"] = format_price
     templates.env.filters["status_label"] = format_status_label
+    templates.env.filters["seller_type"] = resolve_seller_type
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
