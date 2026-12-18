@@ -18,7 +18,7 @@ Last updated: 2026-12-18
 - Non-root Docker image (`python:3.13-slim-trixie`), `compose.yaml`, and SHA-pinned GitHub Actions CI + GHCR tag-release workflows.
 - Validated against real 2026 Craigslist saved-search alerts (`alerts@alerts.craigslist.org`, `/view/d/<slug>/<token>`, `/search/area/<region>`, `(0 new results)` handling, and `robot@craigslist.org` account sign-up routing) plus inline SMTP forwarding for strict Exim/HostGator gateways.
 - Verified local Docker Compose build, non-root runtime, Alembic startup migration, localhost-only port binding, and `/api/health`.
-- Automated `pytest` regression suite covering Phase 1 & Phase 2A requirements (38/38 passing).
+- Automated `pytest` regression suite covering Phase 1 & Phase 2A requirements (42/42 local + live PostgreSQL 17 CI integration test).
 
 ## Completed Functionality (Phase 2A – `v0.2.0`)
 
@@ -26,6 +26,7 @@ Last updated: 2026-12-18
 - **Generic, UI-Editable Search Profiles (`/profiles`)**: zero hardcoded trailer bias; CSRF-protected create, edit, pause/activate, and delete workflows with plain-token keyword matching (required, preferred, excluded), optional source/region filters, preferred locations, and validated min/ideal/max price bounds; dashboard profile selector, `Best profile match` sort, `Hide excluded` toggle, and transparent matched/missing reason display.
 - **Advisory Possible-Duplicate / Repost Detection**: canonical `listing_duplicate_links` table (`listing_a_id < listing_b_id`), stdlib `difflib` + Unicode NFKC similarity detector with short-title noise guard, incremental detection on ingest/reprocess, manual full scan (`POST /health/scan-duplicates` and `python -m app.cli scan-duplicates`), single-query bulk badge loading on the dashboard surfacing peer review status, and HTMX Confirm/Dismiss/Reset triage on listing detail pages (never auto-merges or overwrites user decisions).
 - **Opt-In Page Retrieval (`AUTOMATIC_PAGE_RETRIEVAL`)**: SSRF-hardened stdlib HTTPS fetcher (`app/services/page_fetcher.py`) with per-hop `*.craigslist.org` + global-IP redirect validation, 1 MiB response cap, `#postingbody` + `.attrgroup` plain-text extraction, 403/429 batch circuit breaker, manual **Fetch Page Now** & **Paste / Edit Description** fallback on listing detail, `python -m app.cli fetch-pages`, and automatic inclusion of `page_text` in profile evaluation and dashboard search.
+- **Remote PostgreSQL & Docker Swarm Readiness**: optional `DATABASE_URL` / `DATABASE_URL_FILE` (`SecretStr`, auto-normalizing `postgres://` and `postgresql://` to `postgresql+psycopg://` using `psycopg[binary]` 3.3), connection pooling with `pool_pre_ping`, `AUTOCOMMIT` PostgreSQL advisory locks coordinating migrations & polling across Swarm rolling updates/replicas, SQLite-only `render_as_batch`, naive-UTC `UTCDateTime` cross-dialect parity, Portainer/Swarm stack example (`portainer-stack.example.yaml`), and a PostgreSQL 17 integration job in CI.
 - Alembic migrations `0002_phase2_intelligence` and `0003_page_retrieval` upgrading cleanly from `0001_initial_phase1`.
 
 ## Outstanding Work

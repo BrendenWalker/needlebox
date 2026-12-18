@@ -17,7 +17,13 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from app import APP_VERSION
 from app.config import Settings, load_settings
-from app.db import create_db_engine, create_session_factory
+from app.db import (
+    PAGE_FETCH_LOCK_ID,
+    POLLER_LOCK_ID,
+    advisory_lock,
+    create_db_engine,
+    create_session_factory,
+)
 from app.models import Base
 from app.services.ingest import poll_mailbox
 from app.services.page_fetcher import PageFetcherFn, fetch_pending_listing_pages
@@ -69,48 +75,62 @@ async def _background_poller(app: FastAPI, stop_event: asyncio.Event) -> None:
     settings: Settings = app.state.settings
     interval = settings.email.polling_interval_seconds
     logger.info(
-        "Background mailbox poller started (interval=%ss, delete_source_messages=%s, "
-        "automatic_page_retrieval=%s)",
+        "Background mailbox poller started (interval=%ss, db_backend=%s, "
+        "delete_source_messages=%s, automatic_page_retrieval=%s)",
         interval,
+        settings.database.backend_name,
         settings.email.retention.delete_source_messages,
         settings.listings.automatic_page_retrieval,
     )
+
+    def _poll_with_cluster_lock() -> None:
+        with advisory_lock(app.state.engine, POLLER_LOCK_ID, blocking=False) as acquired:
+            if not acquired:
+                logger.info("Skipping mailbox poll: another replica holds the poller lock.")
+                return
+            client_factory = app.state.mailbox_client_factory
+            forwarder_factory = app.state.forwarder_factory
+            client = client_factory(settings) if client_factory else None
+            forwarder = forwarder_factory(settings) if forwarder_factory else None
+            poll_mailbox(
+                app.state.session_factory,
+                settings=settings,
+                mailbox_client=client,
+                forwarder=forwarder,
+            )
+
+    def _fetch_with_cluster_lock() -> None:
+        with advisory_lock(app.state.engine, PAGE_FETCH_LOCK_ID, blocking=False) as acquired:
+            if not acquired:
+                logger.info("Skipping page retrieval: another replica holds the fetch lock.")
+                return
+            stats = fetch_pending_listing_pages(
+                app.state.session_factory,
+                fetcher=app.state.page_fetcher,
+                stop_check=stop_event.is_set,
+            )
+            if stats.attempted > 0:
+                logger.info(
+                    "Background page retrieval finished (attempted=%s fetched=%s "
+                    "expired=%s blocked=%s failed=%s)",
+                    stats.attempted,
+                    stats.fetched,
+                    stats.expired,
+                    stats.blocked,
+                    stats.failed,
+                )
+
     while not stop_event.is_set():
         try:
             async with app.state.poll_lock:
-                client_factory = app.state.mailbox_client_factory
-                forwarder_factory = app.state.forwarder_factory
-                client = client_factory(settings) if client_factory else None
-                forwarder = forwarder_factory(settings) if forwarder_factory else None
-                await asyncio.to_thread(
-                    poll_mailbox,
-                    app.state.session_factory,
-                    settings=settings,
-                    mailbox_client=client,
-                    forwarder=forwarder,
-                )
+                await asyncio.to_thread(_poll_with_cluster_lock)
         except Exception:
             logger.exception("Unhandled error during background mailbox poll")
 
         if settings.listings.automatic_page_retrieval and not stop_event.is_set():
             try:
                 async with app.state.fetch_lock:
-                    stats = await asyncio.to_thread(
-                        fetch_pending_listing_pages,
-                        app.state.session_factory,
-                        fetcher=app.state.page_fetcher,
-                        stop_check=stop_event.is_set,
-                    )
-                    if stats.attempted > 0:
-                        logger.info(
-                            "Background page retrieval finished (attempted=%s fetched=%s "
-                            "expired=%s blocked=%s failed=%s)",
-                            stats.attempted,
-                            stats.fetched,
-                            stats.expired,
-                            stats.blocked,
-                            stats.failed,
-                        )
+                    await asyncio.to_thread(_fetch_with_cluster_lock)
             except Exception:
                 logger.exception("Unhandled error during background page retrieval")
 
@@ -133,7 +153,7 @@ def create_app(
     cfg = settings or load_settings()
     _configure_logging(cfg.application.log_level)
 
-    engine = create_db_engine(cfg.database.path)
+    engine = create_db_engine(cfg.database.effective_target)
     if auto_create_tables:
         Base.metadata.create_all(engine)
     session_factory = create_session_factory(engine)

@@ -55,7 +55,7 @@ def _cmd_poll_once(env_file: str | None) -> int:
     print(f"Polling {settings.email.imap_host}:{settings.email.imap_port} [{settings.email.mailbox}]")
     print(f"Retention mode: {mode_label}")
 
-    engine = create_db_engine(settings.database.path)
+    engine = create_db_engine(settings.database.effective_target)
     Base.metadata.create_all(engine)
     session_factory = create_session_factory(engine)
     run = poll_mailbox(session_factory, settings=settings)
@@ -73,7 +73,7 @@ def _cmd_poll_once(env_file: str | None) -> int:
 
 def _cmd_dump_fixtures(config_path: str | None, out_dir: str, limit: int, redact: bool) -> int:
     settings = load_settings(config_path)
-    engine = create_db_engine(settings.database.path)
+    engine = create_db_engine(settings.database.effective_target)
     session_factory = create_session_factory(engine)
 
     target = Path(out_dir)
@@ -104,7 +104,7 @@ def _cmd_dump_fixtures(config_path: str | None, out_dir: str, limit: int, redact
 
 def _cmd_reprocess(config_path: str | None, email_id: int | None, failed_only: bool) -> int:
     settings = load_settings(config_path)
-    engine = create_db_engine(settings.database.path)
+    engine = create_db_engine(settings.database.effective_target)
     session_factory = create_session_factory(engine)
 
     with session_factory() as session:
@@ -136,7 +136,7 @@ def _cmd_reprocess(config_path: str | None, email_id: int | None, failed_only: b
 
 def _cmd_scan_duplicates(config_path: str | None) -> int:
     settings = load_settings(config_path)
-    engine = create_db_engine(settings.database.path)
+    engine = create_db_engine(settings.database.effective_target)
     session_factory = create_session_factory(engine)
     with session_factory() as session:
         created = scan_all_possible_duplicates(session)
@@ -158,7 +158,7 @@ def _cmd_scan_duplicates(config_path: str | None) -> int:
 
 def _cmd_fetch_pages(config_path: str | None, limit: int) -> int:
     settings = load_settings(config_path)
-    engine = create_db_engine(settings.database.path)
+    engine = create_db_engine(settings.database.effective_target)
     session_factory = create_session_factory(engine)
     stats = fetch_pending_listing_pages(session_factory, max_pages=max(1, limit))
     print(

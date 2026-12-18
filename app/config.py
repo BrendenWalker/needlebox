@@ -90,6 +90,20 @@ class WebConfig(BaseModel):
 
 class DatabaseConfig(BaseModel):
     path: str = "./data/classifieds.db"
+    url: SecretStr = SecretStr("")
+
+    @property
+    def effective_target(self) -> str:
+        """Return DATABASE_URL when configured, otherwise the SQLite DATABASE_PATH."""
+        raw_url = self.url.get_secret_value().strip()
+        return raw_url if raw_url else self.path
+
+    @property
+    def backend_name(self) -> str:
+        target = self.effective_target.lower()
+        if target.startswith(("postgres://", "postgresql://", "postgresql+")):
+            return "PostgreSQL"
+        return "SQLite"
 
 
 class ForwardingConfig(BaseModel):
@@ -192,6 +206,7 @@ def _load_settings_cached(resolved_env_file: str) -> Settings:
         os.environ.get("NEEDLEBOX_DB_PATH")
         or _read_str("DATABASE_PATH", dotenv_map, "./data/classifieds.db")
     )
+    db_url = _read_str("DATABASE_URL", dotenv_map, "")
 
     csrf_raw = _read_str("CSRF_SECRET", dotenv_map, "")
     settings = Settings(
@@ -204,7 +219,7 @@ def _load_settings_cached(resolved_env_file: str) -> Settings:
             port=_read_int("WEB_PORT", dotenv_map, 8080),
             require_auth=_read_bool("WEB_REQUIRE_AUTH", dotenv_map, False),
         ),
-        database=DatabaseConfig(path=db_path),
+        database=DatabaseConfig(path=db_path, url=SecretStr(db_url)),
         email=EmailConfig(
             provider=_read_str("EMAIL_PROVIDER", dotenv_map, "imap"),
             imap_host=_read_str("IMAP_HOST", dotenv_map, ""),

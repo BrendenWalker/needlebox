@@ -33,7 +33,7 @@
   <div class="stat-box">
     <div class="stat-label">Database</div>
     <div class="stat-value">
-      {% if db_ok %}<span class="badge badge-ok">Healthy</span>{% else %}<span class="badge badge-danger">Error</span>{% endif %}
+      {% if db_ok %}<span class="badge badge-ok">Healthy ({{ db_backend }})</span>{% else %}<span class="badge badge-danger">Error ({{ db_backend }})</span>{% endif %}
     </div>
   </div>
   <div class="stat-box">

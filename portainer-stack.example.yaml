@@ -1,15 +1,18 @@
 # ==============================================================================
-# Needlebox – Portainer Stack Example
+# Needlebox – Portainer Stack / Docker Swarm Example
 #
 # Usage in Portainer:
 #   1. Stacks -> Add stack -> Web editor -> paste this file
-#   2. Click "Load variables from .env" (or add the required variables below
-#      under Environment variables):
+#   2. Click "Load variables from .env" (or add variables under Environment variables):
 #        CSRF_SECRET, IMAP_HOST, IMAP_USERNAME, IMAP_PASSWORD,
 #        SMTP_HOST, FORWARDING_DESTINATION
-#      (Plus WEB_REQUIRE_AUTH=true, WEB_AUTH_USERNAME, WEB_AUTH_PASSWORD
-#       if exposing beyond localhost.)
-#   3. Deploy the stack. Alembic runs automatically on startup.
+#      - For stateless cluster/Swarm storage on remote PostgreSQL, also set:
+#        DATABASE_URL=postgresql://user:pass@pg-host:5432/needlebox?sslmode=require
+#        (or mount a Swarm secret and set DATABASE_URL_FILE=/run/secrets/needlebox_db_url)
+#      - Leave DATABASE_URL blank to use local SQLite inside the /data volume.
+#      - Set WEB_REQUIRE_AUTH=true + WEB_AUTH_USERNAME/WEB_AUTH_PASSWORD if exposing
+#        beyond localhost.
+#   3. Deploy the stack. Alembic runs automatically on startup (advisory-locked on Postgres).
 # ==============================================================================
 
 services:
@@ -23,7 +26,7 @@ services:
       - no-new-privileges:true
     ports:
       # Localhost-only by default (ideal when fronted by a local reverse proxy).
-      # To expose on LAN directly, change to "${NEEDLEBOX_PORT:-8080}:8080" and
+      # To expose on LAN/Swarm ingress, change to "${NEEDLEBOX_PORT:-8080}:8080" and
       # set WEB_REQUIRE_AUTH=true behind TLS.
       - "127.0.0.1:${NEEDLEBOX_PORT:-8080}:8080"
     environment:
@@ -41,7 +44,10 @@ services:
       # --- Security (generate once: openssl rand -hex 32) ---
       CSRF_SECRET: ${CSRF_SECRET:?Set CSRF_SECRET in Portainer environment variables}
 
-      # --- Database (stored inside the persistent /data volume) ---
+      # --- Database ---
+      # Set DATABASE_URL for remote PostgreSQL (stateless cluster/Swarm mode).
+      # Leave blank to use local SQLite at DATABASE_PATH inside /data.
+      DATABASE_URL: ${DATABASE_URL:-}
       DATABASE_PATH: /data/classifieds.db
 
       # --- IMAP Ingestion ---
@@ -68,7 +74,7 @@ services:
       FORWARDING_ATTACH_RFC822: ${FORWARDING_ATTACH_RFC822:-false}
 
       # --- Email Retention ---
-      # Keep false while validating; set true to delete+expunge ONLY AFTER SQLite commit.
+      # Keep false while validating; set true to delete+expunge ONLY AFTER DB commit.
       PRESERVE_ORIGINAL_MESSAGES: ${PRESERVE_ORIGINAL_MESSAGES:-true}
       DELETE_SOURCE_MESSAGES: ${DELETE_SOURCE_MESSAGES:-false}
 
@@ -76,6 +82,7 @@ services:
       RESURFACE_REJECTED_ON_PRICE_REDUCTION: ${RESURFACE_REJECTED_ON_PRICE_REDUCTION:-false}
       STALE_AFTER_DAYS: ${STALE_AFTER_DAYS:-30}
       AUTOMATIC_PAGE_RETRIEVAL: ${AUTOMATIC_PAGE_RETRIEVAL:-false}
+    # Volume is only required for local SQLite storage; safe to remove when using remote PostgreSQL.
     volumes:
       - needlebox_data:/data
       # Optional NAS bind-mount alternative (ensure host dir is owned by 1000:1000):

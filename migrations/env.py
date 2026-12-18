@@ -1,4 +1,4 @@
-"""Alembic migration environment for Needlebox."""
+"""Alembic migration environment for Needlebox (SQLite and PostgreSQL)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ from logging.config import fileConfig
 from alembic import context
 
 from app.config import load_settings
-from app.db import build_sqlite_url, create_db_engine
+from app.db import (
+    MIGRATION_LOCK_ID,
+    advisory_lock,
+    create_db_engine,
+    normalize_database_url,
+)
 from app.models import Base
 
 config = context.config
@@ -17,21 +22,20 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
-def _resolve_db_path() -> str:
+def _resolve_target() -> str:
     override = config.get_main_option("sqlalchemy.url")
     if override:
         return override
-    settings = load_settings()
-    return settings.database.path
+    return load_settings().database.effective_target
 
 
 def run_migrations_offline() -> None:
-    url = config.get_main_option("sqlalchemy.url") or build_sqlite_url(load_settings().database.path)
+    url = normalize_database_url(_resolve_target())
     context.configure(
         url=url,
         target_metadata=target_metadata,
         literal_binds=True,
-        render_as_batch=True,
+        render_as_batch=url.startswith("sqlite"),
         dialect_opts={"paramstyle": "named"},
     )
     with context.begin_transaction():
@@ -39,22 +43,17 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    explicit_url = config.get_main_option("sqlalchemy.url")
-    if explicit_url:
-        from sqlalchemy import create_engine
+    connectable = create_db_engine(_resolve_target())
 
-        connectable = create_engine(explicit_url, future=True)
-    else:
-        connectable = create_db_engine(load_settings().database.path)
-
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            render_as_batch=True,
-        )
-        with context.begin_transaction():
-            context.run_migrations()
+    with advisory_lock(connectable, MIGRATION_LOCK_ID, blocking=True):
+        with connectable.connect() as connection:
+            context.configure(
+                connection=connection,
+                target_metadata=target_metadata,
+                render_as_batch=(connection.dialect.name == "sqlite"),
+            )
+            with context.begin_transaction():
+                context.run_migrations()
     connectable.dispose()
 
 

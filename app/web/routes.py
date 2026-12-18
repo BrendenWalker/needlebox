@@ -9,11 +9,12 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import APP_VERSION
+from app.db import PAGE_FETCH_LOCK_ID, POLLER_LOCK_ID, advisory_lock
 from app.models import (
     DuplicateLinkStatus,
     EmailClassification,
@@ -192,20 +193,20 @@ def dashboard(
         )
 
     if sort == "price_asc":
-        stmt = stmt.order_by(Listing.asking_price.is_(None), Listing.asking_price.asc())
+        stmt = stmt.order_by(Listing.asking_price.asc().nulls_last())
     elif sort == "price_desc":
-        stmt = stmt.order_by(Listing.asking_price.is_(None), Listing.asking_price.desc())
+        stmt = stmt.order_by(Listing.asking_price.desc().nulls_last())
     elif sort == "price_drop":
-        no_drop = or_(
-            Listing.original_asking_price.is_(None),
-            Listing.asking_price.is_(None),
-            Listing.original_asking_price <= 0,
-            Listing.asking_price <= 0,
-            Listing.original_asking_price <= Listing.asking_price,
+        has_drop = and_(
+            Listing.original_asking_price.is_not(None),
+            Listing.asking_price.is_not(None),
+            Listing.original_asking_price > 0,
+            Listing.asking_price > 0,
+            Listing.original_asking_price > Listing.asking_price,
         )
         stmt = stmt.order_by(
-            no_drop,
-            (Listing.original_asking_price - Listing.asking_price).desc(),
+            case((has_drop, 0), else_=1),
+            (Listing.original_asking_price - Listing.asking_price).desc().nulls_last(),
             Listing.first_seen_at_utc.desc(),
         )
     elif sort == "title":
@@ -1052,6 +1053,7 @@ def health_page(
             request,
             db,
             db_ok=db_ok,
+            db_backend=settings.database.backend_name,
             imap_configured=settings.is_imap_configured(),
             forwarding_ready=settings.is_forwarding_ready(),
             polling_interval=settings.email.polling_interval_seconds,
@@ -1087,12 +1089,19 @@ def trigger_scan_duplicates(db: Session = Depends(get_db)) -> RedirectResponse:
 
 @router.post("/health/fetch-pages", dependencies=[Depends(verify_csrf)])
 async def trigger_fetch_pages(request: Request) -> RedirectResponse:
+    def _run():
+        with advisory_lock(request.app.state.engine, PAGE_FETCH_LOCK_ID, blocking=False) as ok:
+            if not ok:
+                return None
+            return fetch_pending_listing_pages(
+                request.app.state.session_factory,
+                fetcher=request.app.state.page_fetcher,
+            )
+
     async with request.app.state.fetch_lock:
-        stats = await asyncio.to_thread(
-            fetch_pending_listing_pages,
-            request.app.state.session_factory,
-            fetcher=request.app.state.page_fetcher,
-        )
+        stats = await asyncio.to_thread(_run)
+    if stats is None:
+        return RedirectResponse(url="/health", status_code=status.HTTP_303_SEE_OTHER)
     return RedirectResponse(
         url=f"/health?fetched={stats.fetched}&blocked={stats.blocked}",
         status_code=status.HTTP_303_SEE_OTHER,
@@ -1105,19 +1114,24 @@ async def trigger_poll_now(request: Request) -> RedirectResponse:
     if not settings.is_imap_configured() and request.app.state.mailbox_client_factory is None:
         return RedirectResponse(url="/health", status_code=status.HTTP_303_SEE_OTHER)
 
+    def _run_poll() -> None:
+        with advisory_lock(request.app.state.engine, POLLER_LOCK_ID, blocking=False) as ok:
+            if not ok:
+                return
+            client_factory = request.app.state.mailbox_client_factory
+            forwarder_factory = request.app.state.forwarder_factory
+            client = client_factory(settings) if client_factory else None
+            forwarder = forwarder_factory(settings) if forwarder_factory else None
+            poll_mailbox(
+                request.app.state.session_factory,
+                settings=settings,
+                mailbox_client=client,
+                forwarder=forwarder,
+            )
+
     poll_lock: asyncio.Lock = request.app.state.poll_lock
     async with poll_lock:
-        client_factory = request.app.state.mailbox_client_factory
-        forwarder_factory = request.app.state.forwarder_factory
-        client = client_factory(settings) if client_factory else None
-        forwarder = forwarder_factory(settings) if forwarder_factory else None
-        await asyncio.to_thread(
-            poll_mailbox,
-            request.app.state.session_factory,
-            settings=settings,
-            mailbox_client=client,
-            forwarder=forwarder,
-        )
+        await asyncio.to_thread(_run_poll)
 
     return RedirectResponse(url="/health", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -1139,6 +1153,7 @@ def api_health(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
         "status": "ok" if db_ok else "degraded",
         "version": APP_VERSION,
         "db_ok": db_ok,
+        "db_backend": settings.database.backend_name,
         "imap_configured": settings.is_imap_configured(),
         "delete_source_messages": settings.email.retention.delete_source_messages,
         "automatic_page_retrieval": settings.listings.automatic_page_retrieval,

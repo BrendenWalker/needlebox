@@ -61,6 +61,8 @@ If parsing or SMTP forwarding later fails, the complete raw email remains safely
 
 ## Backup and Restore
 
+### Local SQLite (default)
+
 SQLite runs in WAL mode inside the `needlebox_data` Docker volume (`/data/classifieds.db`). Because the database may retain forwarded correspondence, store backups securely.
 
 Backup:
@@ -77,6 +79,16 @@ docker compose stop needlebox
 docker compose cp ./classifieds-backup.db needlebox:/data/classifieds.db
 docker compose start needlebox
 ```
+
+### Remote PostgreSQL (Docker Swarm / Cluster Mode)
+
+Set `DATABASE_URL` (or Docker Swarm secret `DATABASE_URL_FILE`) to store all state on a remote PostgreSQL server and run Needlebox statelessly:
+
+```bash
+DATABASE_URL=postgresql://needlebox:secret@postgres.internal:5432/needlebox?sslmode=require
+```
+
+PostgreSQL advisory locks automatically coordinate startup Alembic migrations and background polling/fetching across rolling updates or multiple replicas. Back up with `pg_dump --format=custom "$DATABASE_URL" > needlebox.dump`.
 
 ## Releases & Container Registry (GHCR)
 
